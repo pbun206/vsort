@@ -407,7 +407,9 @@ export const App: React.FC = () => {
 
   // --- Sync ------------------------------------------------------------------------
 
-  const syncInFlightRef = useRef(false);
+  // Keyed by board id, not a single flag -- switching boards mid-sync must not block
+  // the new board's own sync from starting.
+  const boardsSyncingRef = useRef<Set<string>>(new Set());
 
   // Pulls the active board, merges it with local state (per-card, newest `updatedAt`
   // wins, union by id -- see utils/sync.ts), stashes the pre-merge local state as a
@@ -415,45 +417,56 @@ export const App: React.FC = () => {
   // board list so boards created on another device show up here.
   const handleSyncActiveBoard = useCallback(async () => {
     const config = syncConfigRef.current;
-    if (!config || syncInFlightRef.current) return;
-    syncInFlightRef.current = true;
-
     const boardId = activeBoardIdRef.current;
-    const boardMeta = boardsRef.current.find((b) => b.id === boardId);
-    const localSession: SessionData = {
-      version: SESSION_VERSION,
-      cards: cardsRef.current,
-      viewport,
-      savedAt: Date.now(),
-    };
+    if (!config || boardsSyncingRef.current.has(boardId)) return;
+    boardsSyncingRef.current.add(boardId);
 
-    const remote = await pullBoard(config, boardId);
-    if (remote.status === 'error') {
-      syncInFlightRef.current = false;
-      return;
+    try {
+      const boardMeta = boardsRef.current.find((b) => b.id === boardId);
+      const localSession: SessionData = {
+        version: SESSION_VERSION,
+        cards: cardsRef.current,
+        viewport,
+        savedAt: Date.now(),
+      };
+
+      const remote = await pullBoard(config, boardId);
+      if (remote.status === 'error') return;
+
+      let finalSession = localSession;
+      if (remote.status === 'ok') {
+        stashPreMergeSnapshot(boardId, localSession);
+        // activeBoardIdRef may have moved on to a different board while we were awaiting
+        // the pull above -- merge against whatever is actually live for `boardId` instead
+        // of blindly trusting the pre-await snapshot either way.
+        const stillActive = activeBoardIdRef.current === boardId;
+        const latestSession: SessionData = stillActive
+          ? { ...localSession, cards: cardsRef.current }
+          : localSession;
+        finalSession = mergeSessions(latestSession, remote.session);
+        // Only write into `cards` state if the user is still looking at this board --
+        // otherwise this would stomp whatever board they've since switched to. If they've
+        // switched away, persist the merge straight to that board's own storage instead,
+        // so it's there next time they open it rather than being lost until the next sync.
+        if (stillActive) {
+          setCards(finalSession.cards);
+        } else {
+          saveSession(finalSession, boardStorageKey(boardId));
+        }
+      }
+
+      const pushResult = await pushBoard(config, boardId, boardMeta?.name ?? 'Untitled', finalSession);
+      if (pushResult.status === 'error') return;
+
+      setBoards((prev) => touchBoard(prev, boardId, finalSession.savedAt));
+
+      const remoteList = await listRemoteBoards(config);
+      if (remoteList) {
+        setBoards((prev) => mergeRemoteBoardSummaries(prev, remoteList));
+      }
+    } finally {
+      boardsSyncingRef.current.delete(boardId);
     }
-
-    let finalSession = localSession;
-    if (remote.status === 'ok') {
-      stashPreMergeSnapshot(boardId, localSession);
-      finalSession = mergeSessions(localSession, remote.session);
-      setCards(finalSession.cards);
-    }
-
-    const pushResult = await pushBoard(config, boardId, boardMeta?.name ?? 'Untitled', finalSession);
-    if (pushResult.status === 'error') {
-      syncInFlightRef.current = false;
-      return;
-    }
-
-    setBoards((prev) => touchBoard(prev, boardId, finalSession.savedAt));
-
-    const remoteList = await listRemoteBoards(config);
-    if (remoteList) {
-      setBoards((prev) => mergeRemoteBoardSummaries(prev, remoteList));
-    }
-
-    syncInFlightRef.current = false;
   }, [viewport]);
 
   // Sync opportunistically: once on launch (if already online), whenever the browser
