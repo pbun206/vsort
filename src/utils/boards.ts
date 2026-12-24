@@ -82,6 +82,12 @@ export function touchBoard(boards: BoardSummary[], id: string, lastEditedAt: num
   return next;
 }
 
+export function renameBoard(boards: BoardSummary[], id: string, name: string): BoardSummary[] {
+  const next = boards.map((b) => (b.id === id ? { ...b, name } : b));
+  writeRegistry(next);
+  return next;
+}
+
 export function createBoard(boards: BoardSummary[], name = 'Untitled'): { boards: BoardSummary[]; id: string } {
   const id = makeId();
   const session = defaultSession();

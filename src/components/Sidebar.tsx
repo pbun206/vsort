@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react'
-import { Download, ArrowRightFromLine, PlusIcon, PanelLeftClose, PanelLeftOpen, Trash2 } from './Icons'
+import { Download, ArrowRightFromLine, PlusIcon, PanelLeftClose, PanelLeftOpen, Trash2, Copy, Pencil } from './Icons'
 import { StatusBar, SaveState, Notice } from './StatusBar'
 import { BoardSwitcher } from './BoardSwitcher'
 import { BoardSummary } from '../types'
@@ -22,6 +22,8 @@ interface SidebarProps {
   onSwitchBoard: (id: string) => void;
   onCreateBoard: () => void;
   onDeleteBoard: (id: string) => void;
+  onRenameBoard: (id: string) => void;
+  onDuplicateBoard: (id: string) => void;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
 }
@@ -42,6 +44,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSwitchBoard,
   onCreateBoard,
   onDeleteBoard,
+  onRenameBoard,
+  onDuplicateBoard,
   isCollapsed,
   onToggleCollapse,
 }) => {
@@ -237,6 +241,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
             "bottom buttons" GRID layout paddingLeft/paddingRight: 16. */}
         <div style={{ padding: '0 16px' }}>
         <div className="flex items-center gap-[10px] relative">
+          {/* Rename / Make a Copy -- not in the Figma spec, added as quick per-board
+              actions. Kept the "Whiteboard" suffix so these read the same as Delete
+              Whiteboard rather than being ambiguous on their own -- stacked full-width
+              since the sidebar isn't wide enough to fit three of these side by side. */}
+          <button
+            type="button"
+            onClick={() => onRenameBoard(activeBoardId)}
+            style={{
+              width: '182px',
+              height: '46px',
+              borderRadius: '15px',
+              backgroundColor: UI.surface,
+              border: `1px solid ${UI.border}`,
+            }}
+            className="flex items-center justify-center gap-[7px] cursor-pointer hover:bg-[#eaeaea] transition-colors"
+          >
+            <Pencil size={18} color={UI.text} strokeWidth={1.75} className="shrink-0" />
+            <span style={{ fontSize: '15px', color: UI.text, fontWeight: 400 }} className="leading-none">
+              Rename Whiteboard
+            </span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-[10px] relative mt-[10px]">
+          <button
+            type="button"
+            onClick={() => onDuplicateBoard(activeBoardId)}
+            style={{
+              width: '182px',
+              height: '46px',
+              borderRadius: '15px',
+              backgroundColor: UI.surface,
+              border: `1px solid ${UI.border}`,
+            }}
+            className="flex items-center justify-center gap-[7px] cursor-pointer hover:bg-[#eaeaea] transition-colors"
+          >
+            <Copy size={18} color={UI.text} strokeWidth={1.75} className="shrink-0" />
+            <span style={{ fontSize: '15px', color: UI.text, fontWeight: 400 }} className="leading-none">
+              Copy Whiteboard
+            </span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-[10px] relative mt-[10px]">
           {/* Delete Whiteboard button (182px x 46px, rounded 15px) */}
           <button
             type="button"

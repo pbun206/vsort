@@ -33,6 +33,7 @@ import {
   touchBoard,
   createBoard,
   deleteBoard,
+  renameBoard,
   importAsNewBoard,
   mergeRemoteBoardSummaries,
 } from './utils/boards'
@@ -381,6 +382,27 @@ export const App: React.FC = () => {
     setBoards(created.boards);
     switchToBoard(created.id);
   }, [switchToBoard]);
+
+  const handleRenameBoard = useCallback((id: string) => {
+    const current = boardsRef.current.find((b) => b.id === id);
+    const name = window.prompt('Rename whiteboard', current?.name ?? 'Untitled');
+    if (name === null) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setBoards((prev) => renameBoard(prev, id, trimmed));
+  }, []);
+
+  // Duplicates a board into a new one on this device. Flushes first if it's the
+  // active board, so the copy includes whatever hasn't been debounced to storage yet.
+  const handleDuplicateBoard = useCallback((id: string) => {
+    if (id === activeBoardIdRef.current) commit();
+    const loaded = loadSession(boardStorageKey(id));
+    const session = loaded.status === 'ok' ? loaded.data : defaultSession();
+    const sourceName = boardsRef.current.find((b) => b.id === id)?.name ?? 'Untitled';
+    const created = importAsNewBoard(boardsRef.current, session, `${sourceName} copy`);
+    setBoards(created.boards);
+    switchToBoard(created.id);
+  }, [commit, switchToBoard]);
 
   // Removes a board from this device only (never undoable, never propagated through
   // sync — see the plan notes on delete semantics). If the active board is the one
@@ -979,6 +1001,8 @@ export const App: React.FC = () => {
         onSwitchBoard={switchToBoard}
         onCreateBoard={handleCreateBoard}
         onDeleteBoard={handleDeleteBoard}
+        onRenameBoard={handleRenameBoard}
+        onDuplicateBoard={handleDuplicateBoard}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={handleToggleSidebarCollapse}
       />

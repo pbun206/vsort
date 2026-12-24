@@ -22,8 +22,9 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-// sync.ron only ever holds two string fields, so a full RON grammar is
-// overkill -- this extracts `url: "..."` and `token: "..."` directly.
+// sync.ron only ever holds one string field, so a full RON grammar is
+// overkill -- this extracts `url: "..."` directly. Auth is handled by a reverse
+// proxy in front of the sync server (e.g. Caddy's basic_auth), not by this app.
 async function readSyncConfig() {
   let contents;
   try {
@@ -32,9 +33,8 @@ async function readSyncConfig() {
     return null;
   }
   const url = contents.match(/url\s*:\s*"((?:[^"\\]|\\.)*)"/)?.[1];
-  const token = contents.match(/token\s*:\s*"((?:[^"\\]|\\.)*)"/)?.[1];
-  if (!url || !token) return null;
-  return { url, token };
+  if (!url) return null;
+  return { url };
 }
 
 function serveFile(res, path) {
