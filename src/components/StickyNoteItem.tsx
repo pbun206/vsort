@@ -1,6 +1,8 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { TextCard } from '../types'
 import { getColorDef, getNoteFontSize, NOTE_SIZE } from '../constants'
+
+const NOTE_PADDING = 10;
 
 interface StickyNoteItemProps {
   factoid: TextCard;
@@ -105,6 +107,21 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
   const textVal = isSelected ? editText : factoid.text;
   const dynamicFontSize = getNoteFontSize(textVal);
 
+  // The card's content height is measured straight from the textarea's own
+  // scrollHeight (which reflects the full wrapped-text extent regardless of the
+  // element's current CSS height) rather than estimated from a same-size sibling
+  // <span> -- a span and a textarea can wrap text at slightly different points even
+  // with identical font/width, which clipped text at certain lengths since the
+  // textarea's overflow was hidden and sized off the span's (occasionally wrong)
+  // guess instead of its own real content.
+  const [contentHeight, setContentHeight] = useState(NOTE_SIZE - NOTE_PADDING * 2);
+
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    setContentHeight(el.scrollHeight);
+  }, [textVal, dynamicFontSize]);
+
   // Follows exact OKLCH pattern for specified and unspecified colors
   const colorDef = getColorDef(factoid.color);
 
@@ -128,12 +145,12 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
         minWidth: `${NOTE_SIZE}px`,
         maxWidth: `${NOTE_SIZE}px`,
         minHeight: `${NOTE_SIZE}px`,
-        height: 'auto',
+        height: `${Math.max(NOTE_SIZE, contentHeight + NOTE_PADDING * 2)}px`,
         backgroundColor: colorDef.noteBgHex,
         border: isSelected || isGroupSelected ? '3px solid #aad4f8' : '1px solid #cfcfcf',
         borderRadius: 0,
         outline: 'none',
-        padding: '10px',
+        padding: `${NOTE_PADDING}px`,
         boxSizing: 'border-box',
         touchAction: 'none',
       }}
@@ -143,64 +160,37 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
       onPointerDown={handlePointerDown}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* 
-        Text layer with permanent grid-overlay:
-        The Sizing Ghost Span sizes the grid cell to the exact natural height of the text.
-        The card extends vertically when text is long, so text never overflows.
-        The permanent <textarea> matches that exact height and position at all times.
-        There is zero mounting/unmounting of elements and zero upward shift on selection!
-      */}
-      <div className="grid place-items-center w-full">
-        {/* Sizing ghost span ensures exact line-wrapping and height */}
-        <span
-          aria-hidden="true"
-          style={{
-            fontSize: `${dynamicFontSize}px`,
-            color: 'transparent',
-            lineHeight: '1.25',
-            fontFamily: 'Inter, system-ui, sans-serif',
-            gridArea: '1 / 1',
-            padding: 0,
-            margin: 0,
-            border: 'none',
-            boxSizing: 'border-box',
-          }}
-          className="invisible pointer-events-none select-none break-words whitespace-pre-wrap text-center font-normal p-0 m-0 leading-tight w-full"
-        >
-          {textVal || '\u00A0'}
-        </span>
-
-        {/* Permanent textarea: always rendered, perfectly centered, zero shift, extends with card */}
-        <textarea
-          ref={textareaRef}
-          rows={1}
-          value={isSelected ? editText : factoid.text}
-          onChange={handleChange}
-          onBlur={handleBlur}
-          onKeyDown={handleKeyDown}
-          onClick={(e) => e.stopPropagation()}
-          readOnly={!isSelected}
-          placeholder={isSelected ? 'type text...' : ''}
-          style={{
-            fontSize: `${dynamicFontSize}px`,
-            color: '#141414',
-            lineHeight: '1.25',
-            fontFamily: 'Inter, system-ui, sans-serif',
-            gridArea: '1 / 1',
-            minHeight: 0,
-            padding: 0,
-            margin: 0,
-            border: 'none',
-            outline: 'none',
-            boxSizing: 'border-box',
-          }}
-          className={`w-full h-full bg-transparent resize-none border-none outline-none text-center font-normal p-0 m-0 overflow-hidden leading-tight break-words whitespace-pre-wrap ${
-            isSelected
-              ? 'pointer-events-auto select-text cursor-text'
-              : 'pointer-events-none select-none cursor-grab'
-          }`}
-        />
-      </div>
+      {/* The card's height above is measured straight off this textarea's own
+          scrollHeight (see the contentHeight effect), so its own height here just
+          matches that exactly -- no sibling element's wrapping has to agree with it. */}
+      <textarea
+        ref={textareaRef}
+        rows={1}
+        value={isSelected ? editText : factoid.text}
+        onChange={handleChange}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+        onClick={(e) => e.stopPropagation()}
+        readOnly={!isSelected}
+        placeholder={isSelected ? 'type text...' : ''}
+        style={{
+          fontSize: `${dynamicFontSize}px`,
+          color: '#141414',
+          lineHeight: '1.25',
+          fontFamily: 'Inter, system-ui, sans-serif',
+          height: `${contentHeight}px`,
+          padding: 0,
+          margin: 0,
+          border: 'none',
+          outline: 'none',
+          boxSizing: 'border-box',
+        }}
+        className={`w-full bg-transparent resize-none border-none outline-none text-center font-normal p-0 m-0 overflow-hidden leading-tight break-words whitespace-pre-wrap ${
+          isSelected
+            ? 'pointer-events-auto select-text cursor-text'
+            : 'pointer-events-none select-none cursor-grab'
+        }`}
+      />
     </div>
   );
 };
