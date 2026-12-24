@@ -21,6 +21,14 @@
   }
 }
 
+/* Browsers natively drag an <img>/<svg> into a translucent ghost preview on
+   click-drag, which can hijack what's meant to be a canvas pan/card move -- the
+   canvas container's own `select-none` only stops text selection, not this. */
+img, svg {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+
 /* Custom scrollbars with flat styling */
 ::-webkit-scrollbar {
   width: 6px;

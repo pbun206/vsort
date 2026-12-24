@@ -9,6 +9,34 @@ interface BoardSwitcherProps {
   onCreate: () => void;
 }
 
+// A long name during search front-truncates with a "..." prefix instead of the usual
+// end-ellipsis -- confirmed directly from Figma: a search result row for a long name
+// reads "... of the Silent Witch", not "Chapter 12: In Search of the Silent..." --
+// keeping the tail (and so the match, usually) visible instead of it being the first
+// thing cut off. Scoped to the searching state specifically (CSS `truncate` still
+// end-ellipsizes the plain unfiltered list).
+const SEARCH_MAX_CHARS = 26;
+
+// Bolds the substring of `name` that matched `query` -- confirmed from Figma's own
+// characterStyleOverrides on a search-result row ("... of the Silent Witch" searched
+// as "Silent Witch" has that span at fontWeight 700, the rest at 400).
+function highlightMatch(name: string, query: string): React.ReactNode {
+  const trimmed = query.trim();
+  if (!trimmed) return name;
+  const display =
+    name.length > SEARCH_MAX_CHARS ? `...${name.slice(name.length - (SEARCH_MAX_CHARS - 3))}` : name;
+  const start = display.toLowerCase().indexOf(trimmed.toLowerCase());
+  if (start === -1) return display;
+  const end = start + trimmed.length;
+  return (
+    <>
+      {display.slice(0, start)}
+      <span style={{ fontWeight: 700 }}>{display.slice(start, end)}</span>
+      {display.slice(end)}
+    </>
+  );
+}
+
 function timeAgo(at: number): string {
   const seconds = Math.round((Date.now() - at) / 1000);
   if (seconds < 60) return 'just now';
@@ -127,7 +155,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                 i < filtered.length - 1 ? 'border-b border-[#bababa]' : ''
               }`}
             >
-              <span className="truncate text-[#4b4b4b] shrink-0">{board.name}</span>
+              <span className="truncate text-[#4b4b4b] shrink-0">{highlightMatch(board.name, query)}</span>
               <span className="flex-1 text-[#838383] text-right">{timeAgo(board.lastEditedAt)}</span>
             </button>
           ))}

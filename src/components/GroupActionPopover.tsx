@@ -9,9 +9,6 @@ interface GroupActionPopoverProps {
   onSelectColor: (color: ColorThemeKey) => void;
   onDelete: () => void;
   zoom?: number;
-  /** Flips the popup above the anchor instead of below, when there isn't room
-   * below in the visible canvas (would otherwise be clipped by overflow-hidden). */
-  openUpward?: boolean;
 }
 
 const CIRCLE = 35;
@@ -27,10 +24,9 @@ export const GroupActionPopover: React.FC<GroupActionPopoverProps> = ({
   onSelectColor,
   onDelete,
   zoom = 1,
-  openUpward = false,
 }) => {
   const pointer = (
-    <svg width="38.15" height="24.5" viewBox="0 0 38.15 24.5" className={`z-10 shrink-0 ${openUpward ? '-mt-[1px] rotate-180' : '-mb-[1px]'}`}>
+    <svg width="38.15" height="24.5" viewBox="0 0 38.15 24.5" className="z-10 shrink-0 -mb-[1px]">
       <polygon points="19.075,1 37.15,24 1,24" fill="#f3f3f3" stroke="#e4e4e4" strokeWidth="1" />
       <line x1="2" y1="24" x2="36.15" y2="24" stroke="#f3f3f3" strokeWidth="2" />
     </svg>
@@ -96,26 +92,15 @@ export const GroupActionPopover: React.FC<GroupActionPopoverProps> = ({
       style={{
         width: '234px',
         transform: `translateX(-50%) scale(${1 / (zoom || 1)})`,
-        transformOrigin: openUpward ? 'bottom center' : 'top center',
+        transformOrigin: 'top center',
       }}
-      className={`absolute left-1/2 z-50 flex flex-col items-center select-none pointer-events-auto ${
-        openUpward ? 'bottom-full mb-[2px]' : 'top-full mt-[2px]'
-      }`}
+      className="absolute left-1/2 top-full mt-[2px] z-50 flex flex-col items-center select-none pointer-events-auto"
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {openUpward ? (
-        <>
-          {card}
-          {pointer}
-        </>
-      ) : (
-        <>
-          {pointer}
-          {card}
-        </>
-      )}
+      {pointer}
+      {card}
     </div>
   );
 };

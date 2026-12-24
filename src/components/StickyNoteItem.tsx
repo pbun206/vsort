@@ -173,8 +173,23 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
     if (e.pointerType === 'touch') return;
     // Only left-click drags or interacts with sticky notes
     if (e.button !== 0) return;
-    if (e.target === textareaRef.current && isSelected) {
+    // Shift+click always means "toggle multi-select," even when clicking directly on
+    // the currently-active textarea -- without this check first, that click would hit
+    // the "let the browser place the cursor" branch below instead and never reach
+    // onStartDrag's shift handling, since from here it looks identical to a normal
+    // click-to-position-cursor.
+    if (!e.shiftKey && e.target === textareaRef.current && isSelected) {
       return;
+    }
+    // The textarea's own box is only as tall as its content (so short text stays
+    // visually centered), leaving padding above/below it that's part of the card but
+    // not the textarea element. Selecting an unselected note already force-focuses
+    // the textarea regardless of click position (see the isSelected effect above),
+    // but clicking elsewhere on an ALREADY-selected note doesn't retrigger that --
+    // without this, you'd need to land a click inside that thin content strip to get
+    // the cursor back after it's lost focus for any reason.
+    if (!e.shiftKey && isSelected) {
+      textareaRef.current?.focus();
     }
     onStartDrag(e, factoid.id);
   };

@@ -489,6 +489,13 @@ export const App: React.FC = () => {
       const remote = await pullBoard(config, boardId);
       if (remote.status === 'error') return;
 
+      // If this board was deleted locally while the pull above was in flight, stop
+      // here -- merging/pushing/listing past this point would write a fresh session
+      // and `lastEditedAt` for a board that's supposed to be gone, and this same
+      // sync's own remote-list merge later on would then read that as "edited after
+      // the delete" and revive it on the spot.
+      if (!boardsRef.current.some((b) => b.id === boardId)) return;
+
       let finalSession = localSession;
       if (remote.status === 'ok') {
         stashPreMergeSnapshot(boardId, localSession);
@@ -732,8 +739,12 @@ export const App: React.FC = () => {
     );
   }, []);
 
-  // Replace a card in place with a new legend card, seeded from its own color (and
-  // text, if it had any). Mirrors the Figma "key" action: convert, not duplicate.
+  // Replace a card in place with a new legend card. Mirrors the Figma "key" action:
+  // convert, not duplicate. Starts with zero keys (Figma's "EditEmpty" state) rather
+  // than seeding one from the source card's color -- that color is usually just the
+  // unset default (every text card has *some* ColorThemeKey value, so there's no way
+  // to tell "deliberately chosen" from "never touched"), which showed up as a washed-
+  // out, unintended-looking key. Explicitly adding a key afterward is a real choice.
   const handleConvertToLegend = useCallback((id: string) => {
     pushUndoSnapshot(cardsRef.current);
     setCards((prev) =>
@@ -748,7 +759,7 @@ export const App: React.FC = () => {
           y: c.y,
           createdAt: c.createdAt,
           updatedAt: now,
-          keys: [{ color: c.color, label: c.type === 'text' ? c.text : '' }],
+          keys: [],
         };
       })
     );
@@ -1065,14 +1076,22 @@ export const App: React.FC = () => {
   // during ordinary typing.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Escape must come before the input/textarea guard below -- that guard exists
+      // so Delete/Backspace don't get intercepted while typing, but it was also
+      // silently swallowing Escape while a sticky's textarea had focus, which is
+      // exactly when you'd want it to unfocus/deselect.
+      if (e.key === 'Escape') {
+        setSelectedId(null);
+        setMultiSelectedIds(new Set());
+        if (e.target instanceof HTMLElement) e.target.blur();
+        return;
+      }
+
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
 
-      if (e.key === 'Escape') {
-        setSelectedId(null);
-        setMultiSelectedIds(new Set());
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedId) {
           e.preventDefault();
           handleDeleteCard(selectedId);

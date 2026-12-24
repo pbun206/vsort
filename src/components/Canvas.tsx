@@ -94,13 +94,15 @@ export const Canvas: React.FC<CanvasProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Real rendered size of whichever card is currently selected, in world-space px
-  // (divided back out of the world layer's zoom scale) -- used to position the color
-  // picker popover. Not cardWidth/cardHeight: those are fixed-formula estimates that
-  // only make sense for a sticky note's wrapped-text height, and were never accurate
-  // for a Legend, whose selected size depends on its key count/label lengths and
-  // genuinely isn't predictable from a formula. Measuring the actual DOM node is
-  // correct for every card type and stays correct as a Legend grows live while typing.
+  // Real rendered size of whichever card is currently selected, used to position the
+  // color picker popover. Already in world-space px as-is -- ResizeObserver's
+  // contentRect ignores ancestor CSS transforms (the world layer's zoom scale among
+  // them), so it must not be further divided/multiplied by zoom. Not cardWidth/
+  // cardHeight: those are fixed-formula estimates that only make sense for a sticky
+  // note's wrapped-text height, and were never accurate for a Legend, whose selected
+  // size depends on its key count/label lengths and genuinely isn't predictable from a
+  // formula. Measuring the actual DOM node is correct for every card type and stays
+  // correct as a Legend grows live while typing.
   const selectedCardElRef = useRef<HTMLDivElement | null>(null);
   const [selectedCardRect, setSelectedCardRect] = useState<{ width: number; height: number } | null>(null);
 
@@ -126,6 +128,12 @@ export const Canvas: React.FC<CanvasProps> = ({
   const marqueeRectRef = useRef<typeof marqueeRect>(null);
   const marqueeActiveRef = useRef(false);
   const justFinishedMarqueeRef = useRef(false);
+  // Same "suppress the next ghost click" pattern as justFinishedMarqueeRef -- the
+  // browser synthesizes a click event after any tap (touch or mouse), and without
+  // this, that click bubbled up to handleCanvasClick right after a double-tap created
+  // a note, which immediately deselected it again (handleCanvasClick has no idea a
+  // note was just created there -- to it this just looks like a tap on empty canvas).
+  const justCreatedNoteViaTapRef = useRef(false);
 
   // Pan state
   const [isPanning, setIsPanning] = useState(false);
@@ -145,6 +153,11 @@ export const Canvas: React.FC<CanvasProps> = ({
     initialX: number;
     initialY: number;
     hasMoved: boolean;
+    // Set when the dragged card is part of the current multi-selection -- every id's
+    // initial position is captured so the same delta can be applied to all of them,
+    // keeping the whole group moving (and selected) together instead of the old
+    // behavior of collapsing the selection down to just the one card you grabbed.
+    group?: Record<string, { x: number; y: number }>;
   } | null>(null);
 
   // Mutable refs for high-frequency gesture event listeners
@@ -184,13 +197,25 @@ export const Canvas: React.FC<CanvasProps> = ({
     initialX: number;
     initialY: number;
     hasMoved: boolean;
+    // Same as dragState.group on the mouse path below -- this one was missed when
+    // group-drag was first added, since touch has its own separate drag tracking.
+    group?: Record<string, { x: number; y: number }>;
   } | null>(null);
+
+  // Double-tap-to-create, the touch equivalent of right-click -- touch devices have
+  // no right-click, so without this there was no touch gesture for creating a note.
+  const lastCanvasTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const DOUBLE_TAP_MS = 350;
+  const DOUBLE_TAP_SLOP = 30;
 
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
 
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+
+  const multiSelectedIdsRef = useRef(multiSelectedIds);
+  multiSelectedIdsRef.current = multiSelectedIds;
 
   const onSelectNoteRef = useRef(onSelectNote);
   onSelectNoteRef.current = onSelectNote;
@@ -321,9 +346,15 @@ export const Canvas: React.FC<CanvasProps> = ({
       const draggedNote = cards.find((c) => c.id === dragState.noteId);
       if (!draggedNote) return;
 
-      const newX = dragState.initialX + dx;
-      const newY = dragState.initialY + dy;
-      onMoveNote(dragState.noteId, newX, newY);
+      if (dragState.group) {
+        for (const [gid, init] of Object.entries(dragState.group)) {
+          onMoveNote(gid, init.x + dx, init.y + dy);
+        }
+      } else {
+        const newX = dragState.initialX + dx;
+        const newY = dragState.initialY + dy;
+        onMoveNote(dragState.noteId, newX, newY);
+      }
     }
   };
 
@@ -360,6 +391,10 @@ export const Canvas: React.FC<CanvasProps> = ({
   // Left-click on empty canvas deselects (does NOT create notes - right-click creates!)
   const handleCanvasClick = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
+    if (justCreatedNoteViaTapRef.current) {
+      justCreatedNoteViaTapRef.current = false;
+      return;
+    }
     if (isPinchingRef.current || Date.now() - lastPinchEndTimeRef.current < 350) {
       return;
     }
@@ -402,6 +437,18 @@ export const Canvas: React.FC<CanvasProps> = ({
     onCreateEmptyNote(Math.round(x), Math.round(y));
   };
 
+  // Double-click on empty canvas also creates a note -- the mouse/trackpad equivalent
+  // of touch's double-tap, alongside the existing right-click.
+  const handleDoubleClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    const isOnNote = target.closest('[data-note]') !== null;
+    const isInteractive = target.closest('button, textarea, input, select') !== null;
+    if (isOnNote || isInteractive) return;
+
+    const { x, y } = screenToWorld(e.clientX, e.clientY);
+    onCreateEmptyNote(Math.round(x), Math.round(y));
+  };
+
   // Multi-touch hand pinch-to-zoom, 1-finger canvas pan, 1-finger note drag, and trackpad wheel zoom
   useEffect(() => {
     const el = containerRef.current;
@@ -416,22 +463,34 @@ export const Canvas: React.FC<CanvasProps> = ({
         // If a single-touch note drag was active, revert note
         if (singleTouchDragRef.current) {
           if (singleTouchDragRef.current.hasMoved) {
-            onMoveNoteRef.current(
-              singleTouchDragRef.current.noteId,
-              singleTouchDragRef.current.initialX,
-              singleTouchDragRef.current.initialY
-            );
+            if (singleTouchDragRef.current.group) {
+              for (const [gid, init] of Object.entries(singleTouchDragRef.current.group)) {
+                onMoveNoteRef.current(gid, init.x, init.y);
+              }
+            } else {
+              onMoveNoteRef.current(
+                singleTouchDragRef.current.noteId,
+                singleTouchDragRef.current.initialX,
+                singleTouchDragRef.current.initialY
+              );
+            }
           }
           singleTouchDragRef.current = null;
         }
 
         if (dragStateRef.current) {
           if (dragStateRef.current.hasMoved) {
-            onMoveNoteRef.current(
-              dragStateRef.current.noteId,
-              dragStateRef.current.initialX,
-              dragStateRef.current.initialY
-            );
+            if (dragStateRef.current.group) {
+              for (const [gid, init] of Object.entries(dragStateRef.current.group)) {
+                onMoveNoteRef.current(gid, init.x, init.y);
+              }
+            } else {
+              onMoveNoteRef.current(
+                dragStateRef.current.noteId,
+                dragStateRef.current.initialX,
+                dragStateRef.current.initialY
+              );
+            }
           }
           setDragState(null);
         }
@@ -478,7 +537,20 @@ export const Canvas: React.FC<CanvasProps> = ({
           const noteId = noteEl.getAttribute('data-note-id');
           const note = cardsRef.current.find((c) => c.id === noteId);
           if (note && noteId) {
-            onSelectNoteRef.current(noteId);
+            // Touching a note that's already part of the group selection drags the
+            // whole group together and keeps it selected -- same rule as the mouse
+            // path in handleStartDrag, just tracked separately since touch has its
+            // own drag state.
+            const inGroup = multiSelectedIdsRef.current.size > 0 && multiSelectedIdsRef.current.has(noteId);
+            let group: Record<string, { x: number; y: number }> | undefined;
+            if (inGroup) {
+              group = {};
+              for (const c of cardsRef.current) {
+                if (multiSelectedIdsRef.current.has(c.id)) group[c.id] = { x: c.x, y: c.y };
+              }
+            } else {
+              onSelectNoteRef.current(noteId);
+            }
             singleTouchDragRef.current = {
               noteId,
               startX: e.touches[0].clientX,
@@ -486,6 +558,7 @@ export const Canvas: React.FC<CanvasProps> = ({
               initialX: note.x,
               initialY: note.y,
               hasMoved: false,
+              group,
             };
             if (e.cancelable) e.preventDefault();
           }
@@ -564,9 +637,15 @@ export const Canvas: React.FC<CanvasProps> = ({
             singleTouchDragRef.current.hasMoved = true;
           }
 
-          const newX = singleTouchDragRef.current.initialX + dx;
-          const newY = singleTouchDragRef.current.initialY + dy;
-          onMoveNoteRef.current(singleTouchDragRef.current.noteId, newX, newY);
+          if (singleTouchDragRef.current.group) {
+            for (const [gid, init] of Object.entries(singleTouchDragRef.current.group)) {
+              onMoveNoteRef.current(gid, init.x + dx, init.y + dy);
+            }
+          } else {
+            const newX = singleTouchDragRef.current.initialX + dx;
+            const newY = singleTouchDragRef.current.initialY + dy;
+            onMoveNoteRef.current(singleTouchDragRef.current.noteId, newX, newY);
+          }
         } else if (singleTouchPanRef.current) {
           // Panning canvas with finger
           if (e.cancelable) e.preventDefault();
@@ -590,7 +669,11 @@ export const Canvas: React.FC<CanvasProps> = ({
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length === 0) {
         if (singleTouchDragRef.current) {
-          if (!singleTouchDragRef.current.hasMoved) {
+          // A quick tap (no movement) on a card that was already part of the group
+          // selection leaves the group as-is, same as the mouse path -- it was
+          // already not single-selected at touchstart (see the `inGroup` branch
+          // there), so there's nothing to re-select here either.
+          if (!singleTouchDragRef.current.hasMoved && !singleTouchDragRef.current.group) {
             // Quick tap on note -> select note
             onSelectNoteRef.current(singleTouchDragRef.current.noteId);
           }
@@ -599,11 +682,33 @@ export const Canvas: React.FC<CanvasProps> = ({
 
         if (singleTouchPanRef.current) {
           if (!singleTouchPanRef.current.hasMoved) {
-            // Quick tap on empty canvas with finger -> deselect note if selected
-            if (selectedIdRef.current) {
-              onSelectNoteRef.current(null);
+            // Quick tap on empty canvas with finger -> deselect note if selected,
+            // unless it lands close enough in time/space to the previous tap, in
+            // which case it's a double-tap: the touch equivalent of right-click,
+            // creating a note instead.
+            const touch = e.changedTouches[0];
+            const now = Date.now();
+            const last = lastCanvasTapRef.current;
+            const isDoubleTap =
+              touch &&
+              last &&
+              now - last.time <= DOUBLE_TAP_MS &&
+              Math.hypot(touch.clientX - last.x, touch.clientY - last.y) <= DOUBLE_TAP_SLOP;
+
+            if (isDoubleTap && touch) {
+              lastCanvasTapRef.current = null;
+              justCreatedNoteViaTapRef.current = true;
+              const rect = el.getBoundingClientRect();
+              const vp = viewportRef.current;
+              const worldX = (touch.clientX - rect.left - vp.x) / vp.zoom;
+              const worldY = (touch.clientY - rect.top - vp.y) / vp.zoom;
+              onCreateEmptyNoteRef.current(Math.round(worldX), Math.round(worldY));
+            } else {
+              if (touch) lastCanvasTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
+              if (selectedIdRef.current) {
+                onSelectNoteRef.current(null);
+              }
             }
-            // Tap on canvas never creates notes; right-click creates notes
           }
           singleTouchPanRef.current = null;
         }
@@ -731,6 +836,27 @@ export const Canvas: React.FC<CanvasProps> = ({
       return;
     }
 
+    // Grabbing a card that's already part of the current group selection drags the
+    // whole group together and keeps it selected, instead of collapsing down to just
+    // this one card -- a plain click on a card OUTSIDE the group still collapses it,
+    // same as before.
+    if (multiSelectedIds.size > 0 && multiSelectedIds.has(id)) {
+      const group: Record<string, { x: number; y: number }> = {};
+      for (const c of cards) {
+        if (multiSelectedIds.has(c.id)) group[c.id] = { x: c.x, y: c.y };
+      }
+      setDragState({
+        noteId: id,
+        startX: e.clientX,
+        startY: e.clientY,
+        initialX: note.x,
+        initialY: note.y,
+        hasMoved: false,
+        group,
+      });
+      return;
+    }
+
     // A plain click on a single card collapses any existing group selection.
     if (multiSelectedIds.size > 0) {
       onUpdateMultiSelection(new Set());
@@ -763,6 +889,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       onPointerUp={handlePointerUp}
       onClick={handleCanvasClick}
       onContextMenu={handleContextMenu}
+      onDoubleClick={handleDoubleClick}
     >
       {/* Marquee selection rectangle -- screen space, outside the pan/zoom transform */}
       {marqueeRect && containerRef.current && (() => {
@@ -845,12 +972,13 @@ export const Canvas: React.FC<CanvasProps> = ({
           if (!selectedNote) return null;
           // Prefer the real measured size (see selectedCardRect above); the formula
           // estimate is only a fallback for the one render before the ResizeObserver
-          // has reported anything yet.
-          const noteW = selectedCardRect ? selectedCardRect.width / viewport.zoom : cardWidth(selectedNote);
-          const noteH = selectedCardRect ? selectedCardRect.height / viewport.zoom : cardHeight(selectedNote);
-          const containerHeight = containerRef.current?.clientHeight ?? Infinity;
-          const screenBottom = (selectedNote.y + noteH) * viewport.zoom + viewport.y;
-          const openUpward = screenBottom + 200 > containerHeight;
+          // has reported anything yet. ResizeObserver's contentRect is defined to
+          // ignore ancestor CSS transforms (that's why a scale() transform never
+          // triggers it at all) -- ours already reports the card's own world-space
+          // size, not a zoom-scaled screen size, so it must NOT be divided by zoom
+          // again here (that inflated/shrank it depending on zoom level).
+          const noteW = selectedCardRect ? selectedCardRect.width : cardWidth(selectedNote);
+          const noteH = selectedCardRect ? selectedCardRect.height : cardHeight(selectedNote);
           return (
             <div
               key={`popover-${selectedNote.id}`}
@@ -879,7 +1007,6 @@ export const Canvas: React.FC<CanvasProps> = ({
                   onOpenDrawing={() => onOpenDrawing(selectedNote.id)}
                   onDelete={() => onDeleteNote(selectedNote.id)}
                   zoom={viewport.zoom}
-                  openUpward={openUpward}
                 />
               </div>
             </div>
@@ -895,14 +1022,6 @@ export const Canvas: React.FC<CanvasProps> = ({
           const maxX = Math.max(...selected.map((c) => c.x + cardWidth(c)));
           const maxY = Math.max(...selected.map((c) => c.y + cardHeight(c)));
           const centerX = (minX + maxX) / 2;
-
-          // Flip the popup upward if there isn't room below it in the visible
-          // container -- it was clipped invisible by the canvas's overflow-hidden
-          // when a selection sat near the bottom edge.
-          const containerHeight = containerRef.current?.clientHeight ?? Infinity;
-          const screenBottom = maxY * viewport.zoom + viewport.y;
-          const estimatedPopupHeight = 200;
-          const openUpward = screenBottom + estimatedPopupHeight > containerHeight;
 
           return (
             <>
@@ -923,7 +1042,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
               <div
                 className="absolute pointer-events-none"
-                style={{ left: `${centerX}px`, top: `${openUpward ? minY : maxY}px`, zIndex: 999999 }}
+                style={{ left: `${centerX}px`, top: `${maxY}px`, zIndex: 999999 }}
               >
                 <div className="relative pointer-events-none">
                   <GroupActionPopover
@@ -932,7 +1051,6 @@ export const Canvas: React.FC<CanvasProps> = ({
                     onSelectColor={onColorSelection}
                     onDelete={onDeleteSelection}
                     zoom={viewport.zoom}
-                    openUpward={openUpward}
                   />
                 </div>
               </div>
