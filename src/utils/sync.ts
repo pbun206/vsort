@@ -90,22 +90,74 @@ export async function pushBoard(
   }
 }
 
+// Maps deleted card id -> when it was deleted (ms epoch), scoped per board (card ids
+// are timestamp-based, not random, so collisions across different boards aren't
+// impossible). A tombstone is only "still dead" as long as nothing newer has touched
+// that card -- see mergeSessions.
+const cardTombstoneKey = (boardId: string) => `vsort_deleted_card_ids_${boardId}`;
+
+function readCardTombstones(boardId: string): Map<string, number> {
+  try {
+    const raw = window.localStorage.getItem(cardTombstoneKey(boardId));
+    if (!raw) return new Map();
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return new Map();
+    return new Map(
+      Object.entries(parsed).filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function writeCardTombstones(boardId: string, tombstones: Map<string, number>) {
+  try {
+    window.localStorage.setItem(cardTombstoneKey(boardId), JSON.stringify(Object.fromEntries(tombstones)));
+  } catch {
+    // Best-effort, same as stashPreMergeSnapshot below.
+  }
+}
+
+/** Call when the user deletes card(s) from `boardId` so the next merge doesn't just
+ * bring them back from the remote snapshot (see mergeSessions). */
+export function markCardsDeleted(boardId: string, ids: string[]) {
+  const tombstones = readCardTombstones(boardId);
+  const now = Date.now();
+  for (const id of ids) tombstones.set(id, now);
+  writeCardTombstones(boardId, tombstones);
+}
+
 /**
  * Per-card merge, not whole-board last-write-wins: union by id, and where a card
- * exists on both sides, keep whichever has the newer `updatedAt`. There is no
- * deletion tracking (no tombstones) -- a card deleted on one device while another
- * device still has it will come back on the next sync. That tradeoff is deliberate
- * (see stashPreMergeSnapshot below for the safety net instead of solving deletion).
+ * exists on both sides, keep whichever has the newer `updatedAt`. Cards deleted
+ * locally are tombstoned with a timestamp (see markCardsDeleted) so the remote
+ * snapshot's copy doesn't just reappear here on the next sync -- unless it has a
+ * newer `updatedAt` than the delete, meaning someone edited it elsewhere afterward,
+ * which revives it and clears the now-stale tombstone. Deleting a card is "I'm done
+ * with this here," not a guaranteed permanent kill everywhere.
  */
-export function mergeSessions(local: SessionData, remote: SessionData): SessionData {
+export function mergeSessions(boardId: string, local: SessionData, remote: SessionData): SessionData {
   const byId = new Map<string, Card>();
-  for (const card of remote.cards) byId.set(card.id, card);
+  const tombstones = readCardTombstones(boardId);
+  let tombstonesChanged = false;
+
+  for (const card of remote.cards) {
+    const deletedAt = tombstones.get(card.id);
+    if (deletedAt !== undefined) {
+      if (card.updatedAt <= deletedAt) continue;
+      tombstones.delete(card.id);
+      tombstonesChanged = true;
+    }
+    byId.set(card.id, card);
+  }
   for (const card of local.cards) {
     const existing = byId.get(card.id);
     if (!existing || card.updatedAt >= existing.updatedAt) {
       byId.set(card.id, card);
     }
   }
+
+  if (tombstonesChanged) writeCardTombstones(boardId, tombstones);
   return {
     version: local.version,
     cards: Array.from(byId.values()),

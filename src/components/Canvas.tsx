@@ -47,6 +47,7 @@ interface CanvasProps {
   onDeleteNote: (id: string) => void;
   onMoveNote: (id: string, newX: number, newY: number) => void;
   onConvertToLegend: (id: string) => void;
+  onConvertLegendToSticky: (id: string, color: ColorThemeKey) => void;
   onOpenDrawing: (id: string) => void;
   onAlignSelection: () => void;
   onSpaceSelection: () => void;
@@ -80,6 +81,7 @@ export const Canvas: React.FC<CanvasProps> = ({
   onDeleteNote,
   onMoveNote,
   onConvertToLegend,
+  onConvertLegendToSticky,
   onOpenDrawing,
   onAlignSelection,
   onSpaceSelection,
@@ -91,6 +93,31 @@ export const Canvas: React.FC<CanvasProps> = ({
   onUndoAction,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Real rendered size of whichever card is currently selected, in world-space px
+  // (divided back out of the world layer's zoom scale) -- used to position the color
+  // picker popover. Not cardWidth/cardHeight: those are fixed-formula estimates that
+  // only make sense for a sticky note's wrapped-text height, and were never accurate
+  // for a Legend, whose selected size depends on its key count/label lengths and
+  // genuinely isn't predictable from a formula. Measuring the actual DOM node is
+  // correct for every card type and stays correct as a Legend grows live while typing.
+  const selectedCardElRef = useRef<HTMLDivElement | null>(null);
+  const [selectedCardRect, setSelectedCardRect] = useState<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    const el = selectedCardElRef.current;
+    if (!el) {
+      setSelectedCardRect(null);
+      return;
+    }
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      setSelectedCardRect({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [selectedId]);
 
   // Marquee (Shift+drag) multi-select state, in screen-space pixels relative to the
   // container -- rendered outside the panned/zoomed "world layer" so it never gets
@@ -774,6 +801,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           return (
             <div
               key={card.id}
+              ref={isSelected ? selectedCardElRef : undefined}
               className="absolute pointer-events-auto"
               style={{
                 left: `${card.x}px`,
@@ -815,7 +843,11 @@ export const Canvas: React.FC<CanvasProps> = ({
         {(() => {
           const selectedNote = cards.find((c) => c.id === selectedId);
           if (!selectedNote) return null;
-          const noteH = cardHeight(selectedNote);
+          // Prefer the real measured size (see selectedCardRect above); the formula
+          // estimate is only a fallback for the one render before the ResizeObserver
+          // has reported anything yet.
+          const noteW = selectedCardRect ? selectedCardRect.width / viewport.zoom : cardWidth(selectedNote);
+          const noteH = selectedCardRect ? selectedCardRect.height / viewport.zoom : cardHeight(selectedNote);
           const containerHeight = containerRef.current?.clientHeight ?? Infinity;
           const screenBottom = (selectedNote.y + noteH) * viewport.zoom + viewport.y;
           const openUpward = screenBottom + 200 > containerHeight;
@@ -826,7 +858,7 @@ export const Canvas: React.FC<CanvasProps> = ({
               style={{
                 left: `${selectedNote.x}px`,
                 top: `${selectedNote.y}px`,
-                width: `${cardWidth(selectedNote)}px`,
+                width: `${noteW}px`,
                 height: `${noteH}px`,
                 zIndex: 999999,
               }}
@@ -834,8 +866,16 @@ export const Canvas: React.FC<CanvasProps> = ({
               <div className="relative w-full h-full pointer-events-none">
                 <ColorPickerPopover
                   currentColor={selectedNote.color}
-                  onSelectColor={(color) => onUpdateNoteColor(selectedNote.id, color)}
-                  onConvertToLegend={() => onConvertToLegend(selectedNote.id)}
+                  onSelectColor={(color) =>
+                    selectedNote.type === 'legend'
+                      ? onConvertLegendToSticky(selectedNote.id, color)
+                      : onUpdateNoteColor(selectedNote.id, color)
+                  }
+                  onConvertToLegend={() => {
+                    // Converting an already-legend card would wipe its existing keys --
+                    // handleConvertToLegend assumes it's starting from a sticky note.
+                    if (selectedNote.type !== 'legend') onConvertToLegend(selectedNote.id);
+                  }}
                   onOpenDrawing={() => onOpenDrawing(selectedNote.id)}
                   onDelete={() => onDeleteNote(selectedNote.id)}
                   zoom={viewport.zoom}

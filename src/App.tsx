@@ -12,6 +12,7 @@ import {
   pullBoard,
   pushBoard,
   mergeSessions,
+  markCardsDeleted,
   stashPreMergeSnapshot,
 } from './utils/sync'
 import { ActionToastState } from './components/ActionToast'
@@ -113,6 +114,7 @@ export const App: React.FC = () => {
   const handleDeleteCard = useCallback((id: string) => {
     setCards((prev) => prev.filter((c) => c.id !== id));
     setSelectedId((current) => (current === id ? null : current));
+    markCardsDeleted(activeBoardIdRef.current, [id]);
   }, []);
 
   // --- Persistence -------------------------------------------------------------
@@ -497,7 +499,7 @@ export const App: React.FC = () => {
         const latestSession: SessionData = stillActive
           ? { ...localSession, cards: cardsRef.current }
           : localSession;
-        finalSession = mergeSessions(latestSession, remote.session);
+        finalSession = mergeSessions(boardId, latestSession, remote.session);
         // Only write into `cards` state if the user is still looking at this board --
         // otherwise this would stomp whatever board they've since switched to. If they've
         // switched away, persist the merge straight to that board's own storage instead,
@@ -752,6 +754,29 @@ export const App: React.FC = () => {
     );
   }, [pushUndoSnapshot]);
 
+  // The reverse of handleConvertToLegend -- picking a color on a selected Legend
+  // converts it, in place, into a sticky note of that color (its keys don't carry
+  // over, same as converting a sticky to a legend only keeps its one color/text).
+  const handleConvertLegendToSticky = useCallback((id: string, color: ColorThemeKey) => {
+    pushUndoSnapshot(cardsRef.current);
+    setCards((prev) =>
+      prev.map((c) => {
+        if (c.id !== id || c.type !== 'legend') return c;
+        const now = Date.now();
+        return {
+          id: c.id,
+          type: 'text',
+          color,
+          x: c.x,
+          y: c.y,
+          createdAt: c.createdAt,
+          updatedAt: now,
+          text: '',
+        };
+      })
+    );
+  }, [pushUndoSnapshot]);
+
   // --- Drawing editor --------------------------------------------------------------
 
   // Opening never mutates anything -- drawings are the one deliberate exception to
@@ -949,6 +974,7 @@ export const App: React.FC = () => {
     const count = ids.size;
     setCards((prev) => prev.filter((c) => !ids.has(c.id)));
     setMultiSelectedIds(new Set());
+    markCardsDeleted(activeBoardIdRef.current, [...ids]);
     showToast(`${count} cards deleted`);
   }, [pushUndoSnapshot, showToast]);
 
@@ -1100,6 +1126,7 @@ export const App: React.FC = () => {
         onDeleteNote={handleDeleteCard}
         onMoveNote={handleMoveNote}
         onConvertToLegend={handleConvertToLegend}
+        onConvertLegendToSticky={handleConvertLegendToSticky}
         onOpenDrawing={handleOpenDrawing}
         onAlignSelection={handleAlignSelection}
         onSpaceSelection={handleSpaceSelection}

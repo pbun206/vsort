@@ -35,19 +35,25 @@ function writeRegistry(boards: BoardSummary[]) {
   window.localStorage.setItem(BOARD_REGISTRY_KEY, JSON.stringify(boards));
 }
 
-function readDeletedIds(): Set<string> {
+// Maps deleted board id -> when it was deleted (ms epoch), not just a bare id set --
+// a tombstone is only "still dead" as long as nothing newer has touched that board.
+// See mergeRemoteBoardSummaries.
+function readTombstones(): Map<string, number> {
   try {
     const raw = window.localStorage.getItem(DELETED_BOARD_IDS_KEY);
-    if (!raw) return new Set();
+    if (!raw) return new Map();
     const parsed = JSON.parse(raw);
-    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return new Map();
+    return new Map(
+      Object.entries(parsed).filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+    );
   } catch {
-    return new Set();
+    return new Map();
   }
 }
 
-function writeDeletedIds(ids: Set<string>) {
-  window.localStorage.setItem(DELETED_BOARD_IDS_KEY, JSON.stringify([...ids]));
+function writeTombstones(tombstones: Map<string, number>) {
+  window.localStorage.setItem(DELETED_BOARD_IDS_KEY, JSON.stringify(Object.fromEntries(tombstones)));
 }
 
 /**
@@ -113,17 +119,18 @@ export function createBoard(boards: BoardSummary[], name = 'Untitled'): { boards
   return { boards: next, id };
 }
 
-/** Removes a board from THIS device's registry only. Permanent, no undo, and does
- * not propagate: a board synced from another device is unaffected by this. Also
- * tombstones the id locally -- without this, the next sync's remote board list
- * would see this board still exists on the server and re-add it right back via
- * mergeRemoteBoardSummaries, undoing the delete. */
+/** Removes a board from THIS device's registry only. Does not propagate -- a board
+ * synced from another device is unaffected by this -- and isn't permanent: it
+ * tombstones the id with the current time so the next sync's remote board list
+ * doesn't just re-add it right back (see mergeRemoteBoardSummaries), but if that
+ * board gets a real edit elsewhere afterward, the tombstone is stale and it comes
+ * back. Deleting is "I'm done with this for now," not "destroy it everywhere." */
 export function deleteBoard(boards: BoardSummary[], id: string): BoardSummary[] {
   const next = boards.filter((b) => b.id !== id);
   writeRegistry(next);
-  const deleted = readDeletedIds();
-  deleted.add(id);
-  writeDeletedIds(deleted);
+  const tombstones = readTombstones();
+  tombstones.set(id, Date.now());
+  writeTombstones(tombstones);
   try {
     window.localStorage.removeItem(boardStorageKey(id));
   } catch {
@@ -135,14 +142,28 @@ export function deleteBoard(boards: BoardSummary[], id: string): BoardSummary[] 
 /** Adds any board that exists remotely but not in the local registry yet (created on
  * another device), without touching ones that already exist locally -- their local
  * name/lastEditedAt stays authoritative until the next full sync of that board.
- * Skips ids this device has deleted -- see deleteBoard. */
+ * Skips ids this device has deleted -- unless the remote copy has a newer
+ * `lastEditedAt` than the local delete, meaning someone edited it elsewhere after
+ * the delete, which revives it here and clears the now-stale tombstone. */
 export function mergeRemoteBoardSummaries(
   local: BoardSummary[],
   remote: { id: string; name: string; lastEditedAt: number }[]
 ): BoardSummary[] {
   const knownIds = new Set(local.map((b) => b.id));
-  const deletedIds = readDeletedIds();
-  const additions = remote.filter((b) => !knownIds.has(b.id) && !deletedIds.has(b.id));
+  const tombstones = readTombstones();
+  let tombstonesChanged = false;
+
+  const additions = remote.filter((b) => {
+    if (knownIds.has(b.id)) return false;
+    const deletedAt = tombstones.get(b.id);
+    if (deletedAt === undefined) return true;
+    if (b.lastEditedAt <= deletedAt) return false;
+    tombstones.delete(b.id);
+    tombstonesChanged = true;
+    return true;
+  });
+
+  if (tombstonesChanged) writeTombstones(tombstones);
   if (additions.length === 0) return local;
   const next = [...local, ...additions];
   writeRegistry(next);
