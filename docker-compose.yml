@@ -15,12 +15,11 @@ services:
       context: ./server
       dockerfile: Dockerfile
     container_name: vsort-sync
-    environment:
-      - VSORT_SYNC_TOKEN=${VSORT_SYNC_TOKEN:?set VSORT_SYNC_TOKEN to a long random secret before starting}
     volumes:
       - vsort-sync-data:/data
     restart: unless-stopped
-    # Not published to the host: nginx proxies /api to this service internally.
+    # Not published to the host: a reverse proxy handles auth and routes /api here
+    # internally. This service trusts whatever reaches it.
     expose:
       - "4000"
 

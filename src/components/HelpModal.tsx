@@ -64,7 +64,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
     },
     {
       title: 'cross-device sync',
-      desc: 'set up a server url and token in the sync panel (bottom of the sidebar) to sync a board across your devices. it runs on reconnect or "sync now", merging card-by-card by whichever side edited more recently. not real-time collaboration.',
+      desc: 'set up a server url in the sync panel (bottom of the sidebar) to sync a board across your devices. it runs on reconnect or "sync now", merging card-by-card by whichever side edited more recently. not real-time collaboration.',
     },
     {
       title: 'auto save, export & import',

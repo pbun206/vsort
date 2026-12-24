@@ -4,14 +4,6 @@ import path from 'node:path';
 
 const PORT = process.env.PORT || 4000;
 const DATA_DIR = process.env.DATA_DIR || '/data';
-const TOKEN = process.env.VSORT_SYNC_TOKEN;
-
-// Fail closed, not open: a sync server with no configured token would otherwise
-// accept writes from anyone who can reach it.
-if (!TOKEN) {
-  console.error('vsort-sync: VSORT_SYNC_TOKEN is not set. Refusing to start.');
-  process.exit(1);
-}
 
 const BOARDS_DIR = path.join(DATA_DIR, 'boards');
 const REGISTRY_PATH = path.join(DATA_DIR, 'registry.json');
@@ -53,14 +45,8 @@ app.use(express.json({ limit: '10mb' }));
 // Unauthenticated, for Docker's HEALTHCHECK.
 app.get('/healthz', (_req, res) => res.status(200).send('ok'));
 
-app.use((req, res, next) => {
-  const auth = req.header('authorization') || '';
-  const expected = `Bearer ${TOKEN}`;
-  if (auth !== expected) {
-    return res.status(401).json({ error: 'unauthorized' });
-  }
-  next();
-});
+// No auth here -- this service is only ever reached through a reverse proxy
+// (e.g. Caddy) that's expected to handle authentication before requests get this far.
 
 app.get('/api/boards', (_req, res) => {
   res.json(readRegistry());

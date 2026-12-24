@@ -2,17 +2,19 @@ import { Card, SessionData } from '../types'
 
 export interface SyncConfig {
   url: string;
-  token: string;
 }
 
 /** Reads sync config from the local server, which reads it from a user-edited
  * `~/.config/vsort/sync.ron` file -- there is no in-app UI to set this. Returns
- * null on any failure, so the app just runs with sync disabled. */
+ * null on any failure, so the app just runs with sync disabled.
+ *
+ * No credentials here -- auth is handled upstream by a reverse proxy (e.g. Caddy's
+ * basic_auth) in front of the sync server, not by this app. */
 export async function loadSyncConfig(): Promise<SyncConfig | null> {
   try {
     const res = await fetch('/sync-config.json');
     const config = await res.json();
-    if (config && typeof config.url === 'string' && typeof config.token === 'string') return config;
+    if (config && typeof config.url === 'string') return config;
     return null;
   } catch {
     return null;
@@ -25,13 +27,17 @@ export interface RemoteBoardSummary {
   lastEditedAt: number;
 }
 
-async function authedFetch(config: SyncConfig, path: string, init?: RequestInit): Promise<Response> {
+// No Authorization header added here -- the reverse proxy in front of the sync
+// server (e.g. Caddy's basic_auth) challenges for credentials itself, and the
+// browser caches and resends them natively. `credentials: 'include'` so that still
+// works when the sync server is on a different origin than the app.
+async function syncFetch(config: SyncConfig, path: string, init?: RequestInit): Promise<Response> {
   const base = config.url.replace(/\/$/, '');
   return fetch(`${base}${path}`, {
     ...init,
+    credentials: 'include',
     headers: {
       ...(init?.headers || {}),
-      Authorization: `Bearer ${config.token}`,
       'Content-Type': 'application/json',
     },
   });
@@ -39,7 +45,7 @@ async function authedFetch(config: SyncConfig, path: string, init?: RequestInit)
 
 export async function listRemoteBoards(config: SyncConfig): Promise<RemoteBoardSummary[] | null> {
   try {
-    const res = await authedFetch(config, '/api/boards');
+    const res = await syncFetch(config, '/api/boards');
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -54,7 +60,7 @@ export type PullResult =
 
 export async function pullBoard(config: SyncConfig, id: string): Promise<PullResult> {
   try {
-    const res = await authedFetch(config, `/api/boards/${id}`);
+    const res = await syncFetch(config, `/api/boards/${id}`);
     if (res.status === 404) return { status: 'not_found' };
     if (!res.ok) return { status: 'error', error: `HTTP ${res.status}` };
     const data = await res.json();
@@ -73,7 +79,7 @@ export async function pushBoard(
   session: SessionData
 ): Promise<PushResult> {
   try {
-    const res = await authedFetch(config, `/api/boards/${id}`, {
+    const res = await syncFetch(config, `/api/boards/${id}`, {
       method: 'PUT',
       body: JSON.stringify({ name, session, lastEditedAt: session.savedAt }),
     });
