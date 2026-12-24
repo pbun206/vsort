@@ -501,6 +501,31 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('online', handleSyncActiveBoard);
   }, [syncConfig, activeBoardId, handleSyncActiveBoard]);
 
+  // Close enough to "live" without a websocket: re-sync every 60s while the tab is
+  // actually visible (paused in the background so an ignored tab doesn't keep
+  // polling), plus immediately whenever it regains focus/visibility -- that second
+  // part is the one that matters most in practice, since "I just switched back to
+  // this tab" is exactly when you want the other device's edits to show up.
+  useEffect(() => {
+    if (!syncConfig) return;
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') handleSyncActiveBoard();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') handleSyncActiveBoard();
+    }, 60_000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+      window.clearInterval(intervalId);
+    };
+  }, [syncConfig, handleSyncActiveBoard]);
+
   // --- Cards -------------------------------------------------------------------
 
   // Add multiple text cards from split lines in sidebar (go to bottom & dodge existing cards)
