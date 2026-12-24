@@ -1,7 +1,18 @@
 #!/usr/bin/env node
-// Serves the built dist/ as a static SPA and answers GET /sync-config.json by
-// reading the user-edited ~/.config/vsort/sync.ron file directly off disk --
-// there is no in-app UI for sync config, same as the Tauri version this replaces.
+// Serves the built dist/ as a static SPA, answers GET /sync-config.json by
+// reading the user-edited ~/.config/vsort/sync.ron file directly off disk (there
+// is no in-app UI for sync config, same as the Tauri version this replaces), and
+// proxies /api/* to the real sync server configured there.
+//
+// The proxy exists so the browser sees /api as same-origin. The sync server sits
+// behind a reverse proxy (e.g. Caddy's basic_auth) on its own domain; if the app
+// called that domain directly from http://127.0.0.1, every request would be
+// cross-origin, which (a) forces a CORS preflight that basic_auth also 401s with
+// no Access-Control-Allow-* headers, killing the request before the browser ever
+// gets a chance to show its native login dialog, and (b) even a successful
+// same-origin-looking response would still be blocked client-side without those
+// headers. Proxying keeps everything same-origin, so the 401/WWW-Authenticate
+// passes straight through and the browser prompts normally.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createReadStream, existsSync } from 'node:fs';
@@ -43,11 +54,53 @@ function serveFile(res, path) {
   createReadStream(path).pipe(res);
 }
 
+async function proxyApi(req, res, upstreamBase) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+
+  let upstreamRes;
+  try {
+    upstreamRes = await fetch(`${upstreamBase}${req.url.slice('/api'.length)}`, {
+      method: req.method,
+      headers: {
+        'content-type': req.headers['content-type'] || 'application/json',
+        ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}),
+      },
+      body,
+    });
+  } catch {
+    res.writeHead(502, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'sync server unreachable' }));
+    return;
+  }
+
+  const headers = { 'Content-Type': upstreamRes.headers.get('content-type') || 'application/json' };
+  const challenge = upstreamRes.headers.get('www-authenticate');
+  if (challenge) headers['WWW-Authenticate'] = challenge;
+
+  res.writeHead(upstreamRes.status, headers);
+  res.end(Buffer.from(await upstreamRes.arrayBuffer()));
+}
+
 const server = createServer(async (req, res) => {
   if (req.url === '/sync-config.json') {
     const config = await readSyncConfig();
+    // Report ourselves as the sync url, not the real upstream -- see proxyApi
+    // above for why requests need to stay same-origin.
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(config));
+    res.end(JSON.stringify(config ? { url: '/api' } : null));
+    return;
+  }
+
+  if (req.url === '/api' || req.url.startsWith('/api/')) {
+    const config = await readSyncConfig();
+    if (!config) {
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'sync not configured' }));
+      return;
+    }
+    await proxyApi(req, res, config.url.replace(/\/$/, ''));
     return;
   }
 
