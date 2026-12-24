@@ -4,6 +4,15 @@ import { getColorDef, getNoteFontSize, NOTE_SIZE } from '../constants'
 
 const NOTE_PADDING = 10;
 
+// Resolves once Inter has actually finished loading. Cards that mount before then
+// (typically right on page load -- exactly when a sync has just populated several
+// cards) get measured against a fallback font's metrics first; Inter then swaps in
+// with different character widths, which can change the wrap point, but nothing
+// else would trigger a remeasure afterward. Shared across instances since it's one
+// page-wide load event, not a per-card one.
+const fontsReady: Promise<void> =
+  typeof document !== 'undefined' && document.fonts ? document.fonts.ready.then(() => {}) : Promise.resolve();
+
 interface StickyNoteItemProps {
   factoid: TextCard;
   isSelected: boolean;
@@ -115,6 +124,19 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
   // own real content.
   const [contentHeight, setContentHeight] = useState(NOTE_SIZE - NOTE_PADDING * 2);
 
+  // Lets a remeasure be forced (fonts finishing load) without that being a real
+  // change to the state shown below.
+  const [remeasureTick, setRemeasureTick] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    fontsReady.then(() => {
+      if (!cancelled) setRemeasureTick((t) => t + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -131,8 +153,17 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
     // don't change the line count), React bails out of re-rendering on an unchanged
     // state value, which would leave the element stuck at the 0px we just set it to.
     el.style.height = `${measured}px`;
+    // Any lingering scroll offset would hide whatever it scrolled past, even though
+    // overflow is hidden (hidden only suppresses the scrollbar, not scrolling itself) --
+    // the box is always sized to show everything, so it should never need one.
+    el.scrollTop = 0;
     setContentHeight(measured);
-  }, [textVal, dynamicFontSize]);
+    // isSelected/isGroupSelected matter here because the border width changes between
+    // states (1px vs 3px) and the card's overall width is fixed with box-sizing:
+    // border-box -- selecting a note narrows its actual content width by 4px, which
+    // can change where text wraps. Without remeasuring on that transition, the box
+    // stayed sized for the old (wider) wrap and clipped whichever word no longer fit.
+  }, [textVal, dynamicFontSize, isSelected, isGroupSelected, remeasureTick]);
 
   // Follows exact OKLCH pattern for specified and unspecified colors
   const colorDef = getColorDef(factoid.color);

@@ -378,9 +378,16 @@ export const App: React.FC = () => {
   }, [commit, discardPendingSave]);
 
   const handleCreateBoard = useCallback(() => {
-    const created = createBoard(boardsRef.current, 'Untitled');
-    setBoards(created.boards);
-    switchToBoard(created.id);
+    // Computed from `prev`, not boardsRef.current -- a board-list write that lands
+    // concurrently (e.g. a sync's remote-list merge, or a delete) would otherwise
+    // silently clobber or get clobbered by a stale snapshot. See handleDeleteBoard.
+    let createdId = '';
+    setBoards((prev) => {
+      const created = createBoard(prev, 'Untitled');
+      createdId = created.id;
+      return created.boards;
+    });
+    switchToBoard(createdId);
   }, [switchToBoard]);
 
   const handleRenameBoard = useCallback((id: string) => {
@@ -398,10 +405,15 @@ export const App: React.FC = () => {
     if (id === activeBoardIdRef.current) commit();
     const loaded = loadSession(boardStorageKey(id));
     const session = loaded.status === 'ok' ? loaded.data : defaultSession();
-    const sourceName = boardsRef.current.find((b) => b.id === id)?.name ?? 'Untitled';
-    const created = importAsNewBoard(boardsRef.current, session, `${sourceName} copy`);
-    setBoards(created.boards);
-    switchToBoard(created.id);
+    // Computed from `prev`, not boardsRef.current -- see handleCreateBoard.
+    let createdId = '';
+    setBoards((prev) => {
+      const sourceName = prev.find((b) => b.id === id)?.name ?? 'Untitled';
+      const created = importAsNewBoard(prev, session, `${sourceName} copy`);
+      createdId = created.id;
+      return created.boards;
+    });
+    switchToBoard(createdId);
   }, [commit, switchToBoard]);
 
   // Removes a board from this device only (never undoable, never propagated through
@@ -409,17 +421,29 @@ export const App: React.FC = () => {
   // being removed, falls back to another board, creating a fresh one if that was the
   // last board left.
   const handleDeleteBoard = useCallback((id: string) => {
-    const next = deleteBoard(boardsRef.current, id);
-    setBoards(next);
+    // Computed from `prev`, not boardsRef.current -- a sync's remote-list merge can
+    // land around the same moment (the periodic/focus polling makes this common
+    // now), and reading a stale snapshot here would let whichever setBoards call
+    // lands second silently overwrite the other, undoing either the delete or the
+    // merge. See handleCreateBoard for the same fix.
+    let next: BoardSummary[] = [];
+    setBoards((prev) => {
+      next = deleteBoard(prev, id);
+      return next;
+    });
 
     if (id !== activeBoardIdRef.current) return;
 
     if (next.length > 0) {
       switchToBoard(next[0].id, false);
     } else {
-      const created = createBoard([], 'Untitled');
-      setBoards(created.boards);
-      switchToBoard(created.id, false);
+      let createdId = '';
+      setBoards(() => {
+        const created = createBoard([], 'Untitled');
+        createdId = created.id;
+        return created.boards;
+      });
+      switchToBoard(createdId, false);
     }
   }, [switchToBoard]);
 
@@ -492,8 +516,16 @@ export const App: React.FC = () => {
 
       const remoteList = await listRemoteBoards(config);
       if (remoteList) {
-        const merged = mergeRemoteBoardSummaries(boardsRef.current, remoteList);
-        setBoards(merged);
+        // Computed from `prev`, not boardsRef.current -- this runs after an awaited
+        // network round-trip, during which a delete (or any other board-list write)
+        // easily lands first. Reading a stale ref snapshot here would silently
+        // resurrect a board that was just deleted, by re-merging it back in from
+        // `remote` against an outdated local list that still looks like it's missing.
+        let merged: BoardSummary[] = [];
+        setBoards((prev) => {
+          merged = mergeRemoteBoardSummaries(prev, remoteList);
+          return merged;
+        });
 
         if (!hasAutoJumpedToRecentRef.current && activeBoardIdRef.current === launchBoardIdRef.current) {
           hasAutoJumpedToRecentRef.current = true;
@@ -979,9 +1011,14 @@ export const App: React.FC = () => {
       // currently open untouched.
       const incoming = validated.data.cards.length;
       const name = file.name.replace(/\.vsort\.json$|\.json$/i, '') || 'Imported';
-      const created = importAsNewBoard(boardsRef.current, validated.data, name);
-      setBoards(created.boards);
-      switchToBoard(created.id);
+      // Computed from `prev`, not boardsRef.current -- see handleCreateBoard.
+      let createdId = '';
+      setBoards((prev) => {
+        const created = importAsNewBoard(prev, validated.data, name);
+        createdId = created.id;
+        return created.boards;
+      });
+      switchToBoard(createdId);
 
       const repairNote =
         validated.repairs.length > 0 ? ` ${validated.repairs.join(' ')}` : '';
