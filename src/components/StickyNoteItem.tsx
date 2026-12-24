@@ -108,18 +108,30 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
   const dynamicFontSize = getNoteFontSize(textVal);
 
   // The card's content height is measured straight from the textarea's own
-  // scrollHeight (which reflects the full wrapped-text extent regardless of the
-  // element's current CSS height) rather than estimated from a same-size sibling
-  // <span> -- a span and a textarea can wrap text at slightly different points even
-  // with identical font/width, which clipped text at certain lengths since the
-  // textarea's overflow was hidden and sized off the span's (occasionally wrong)
-  // guess instead of its own real content.
+  // scrollHeight rather than estimated from a same-size sibling <span> -- a span and
+  // a textarea can wrap text at slightly different points even with identical
+  // font/width, which clipped text at certain lengths since the textarea's overflow
+  // was hidden and sized off the span's (occasionally wrong) guess instead of its
+  // own real content.
   const [contentHeight, setContentHeight] = useState(NOTE_SIZE - NOTE_PADDING * 2);
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    setContentHeight(el.scrollHeight);
+    // scrollHeight never reads smaller than the element's current height -- it's
+    // "how tall would this need to be to show all content without scrolling," which
+    // is trivially satisfied once the box is already that tall or taller. Collapse
+    // it first so a shrink (e.g. deleting a long note back down to one line) is
+    // actually measured, instead of permanently echoing back whatever the tallest
+    // past content needed.
+    el.style.height = '0px';
+    const measured = el.scrollHeight;
+    // Set it back imperatively rather than only through the `height` style prop below --
+    // if `measured` happens to equal the previous contentHeight (common; most keystrokes
+    // don't change the line count), React bails out of re-rendering on an unchanged
+    // state value, which would leave the element stuck at the 0px we just set it to.
+    el.style.height = `${measured}px`;
+    setContentHeight(measured);
   }, [textVal, dynamicFontSize]);
 
   // Follows exact OKLCH pattern for specified and unspecified colors
