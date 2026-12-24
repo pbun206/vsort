@@ -104,7 +104,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
         </button>
 
         <div className="flex items-center gap-[10px] px-[10px] h-[26px] border-b border-[#bababa]">
-          <Search size={24} className="text-[#6a6a6a] shrink-0" />
+          <Search size={15} className="text-[#6a6a6a] shrink-0" />
           <input
             type="text"
             value={query}

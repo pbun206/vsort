@@ -433,6 +433,14 @@ export const App: React.FC = () => {
   // the new board's own sync from starting.
   const boardsSyncingRef = useRef<Set<string>>(new Set());
 
+  // On a fresh profile/device, ensureRegistry() picks (or creates) a board to show
+  // before sync has even run, purely from local state. Once the first sync completes
+  // and the real board list comes in, jump to whichever board was actually edited
+  // most recently -- but only if the user hasn't already navigated away from that
+  // initial board themselves, and only once per app load.
+  const hasAutoJumpedToRecentRef = useRef(false);
+  const launchBoardIdRef = useRef(activeBoardId);
+
   // Pulls the active board, merges it with local state (per-card, newest `updatedAt`
   // wins, union by id -- see utils/sync.ts), stashes the pre-merge local state as a
   // recovery snapshot, then pushes the merged result back. Also pulls the remote
@@ -484,12 +492,21 @@ export const App: React.FC = () => {
 
       const remoteList = await listRemoteBoards(config);
       if (remoteList) {
-        setBoards((prev) => mergeRemoteBoardSummaries(prev, remoteList));
+        const merged = mergeRemoteBoardSummaries(boardsRef.current, remoteList);
+        setBoards(merged);
+
+        if (!hasAutoJumpedToRecentRef.current && activeBoardIdRef.current === launchBoardIdRef.current) {
+          hasAutoJumpedToRecentRef.current = true;
+          const mostRecent = merged.reduce((best, b) => (b.lastEditedAt > best.lastEditedAt ? b : best));
+          if (mostRecent.id !== activeBoardIdRef.current) {
+            switchToBoard(mostRecent.id);
+          }
+        }
       }
     } finally {
       boardsSyncingRef.current.delete(boardId);
     }
-  }, [viewport]);
+  }, [viewport, switchToBoard]);
 
   // Sync opportunistically: once on launch (if already online), whenever the browser
   // regains connectivity, and whenever the active board changes -- no service worker

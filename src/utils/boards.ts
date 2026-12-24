@@ -3,6 +3,7 @@ import { BOARD_REGISTRY_KEY, BOARD_STORAGE_PREFIX, STORAGE_KEY } from '../consta
 import { loadSession, saveSession, defaultSession } from './storage'
 
 const ACTIVE_BOARD_KEY = 'vsort_active_board_id';
+const DELETED_BOARD_IDS_KEY = 'vsort_deleted_board_ids';
 
 export const boardStorageKey = (id: string) => `${BOARD_STORAGE_PREFIX}${id}`;
 
@@ -32,6 +33,21 @@ function readRegistry(): BoardSummary[] | null {
 
 function writeRegistry(boards: BoardSummary[]) {
   window.localStorage.setItem(BOARD_REGISTRY_KEY, JSON.stringify(boards));
+}
+
+function readDeletedIds(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(DELETED_BOARD_IDS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeDeletedIds(ids: Set<string>) {
+  window.localStorage.setItem(DELETED_BOARD_IDS_KEY, JSON.stringify([...ids]));
 }
 
 /**
@@ -98,10 +114,16 @@ export function createBoard(boards: BoardSummary[], name = 'Untitled'): { boards
 }
 
 /** Removes a board from THIS device's registry only. Permanent, no undo, and does
- * not propagate: a board synced from another device is unaffected by this. */
+ * not propagate: a board synced from another device is unaffected by this. Also
+ * tombstones the id locally -- without this, the next sync's remote board list
+ * would see this board still exists on the server and re-add it right back via
+ * mergeRemoteBoardSummaries, undoing the delete. */
 export function deleteBoard(boards: BoardSummary[], id: string): BoardSummary[] {
   const next = boards.filter((b) => b.id !== id);
   writeRegistry(next);
+  const deleted = readDeletedIds();
+  deleted.add(id);
+  writeDeletedIds(deleted);
   try {
     window.localStorage.removeItem(boardStorageKey(id));
   } catch {
@@ -112,13 +134,15 @@ export function deleteBoard(boards: BoardSummary[], id: string): BoardSummary[] 
 
 /** Adds any board that exists remotely but not in the local registry yet (created on
  * another device), without touching ones that already exist locally -- their local
- * name/lastEditedAt stays authoritative until the next full sync of that board. */
+ * name/lastEditedAt stays authoritative until the next full sync of that board.
+ * Skips ids this device has deleted -- see deleteBoard. */
 export function mergeRemoteBoardSummaries(
   local: BoardSummary[],
   remote: { id: string; name: string; lastEditedAt: number }[]
 ): BoardSummary[] {
   const knownIds = new Set(local.map((b) => b.id));
-  const additions = remote.filter((b) => !knownIds.has(b.id));
+  const deletedIds = readDeletedIds();
+  const additions = remote.filter((b) => !knownIds.has(b.id) && !deletedIds.has(b.id));
   if (additions.length === 0) return local;
   const next = [...local, ...additions];
   writeRegistry(next);

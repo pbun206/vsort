@@ -3,6 +3,10 @@ import React from 'react'
 interface ConfirmationDialogButton {
   label: string;
   onClick: () => void;
+  /** Matches Figma's Button component, which has an icon slot -- populated for the
+   * destructive action (e.g. a trash icon on "Delete Whiteboard") and empty for the
+   * others. Optional since most callers' buttons don't use one. */
+  icon?: React.ReactNode;
 }
 
 interface ConfirmationDialogProps {
@@ -35,8 +39,9 @@ export const ConfirmationDialog: React.FC<ConfirmationDialogProps> = ({ message,
               type="button"
               onClick={button.onClick}
               style={{ height: '46px', borderRadius: '15px', backgroundColor: '#fbfbfb', border: '1px solid #e4e4e4', padding: '0 18px' }}
-              className="text-[15px] text-[#4b4b4b] font-normal hover:bg-[#eaeaea] transition-colors cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-[7px] text-[15px] text-[#4b4b4b] font-normal hover:bg-[#eaeaea] transition-colors cursor-pointer whitespace-nowrap"
             >
+              {button.icon}
               {button.label}
             </button>
           ))}

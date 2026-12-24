@@ -323,7 +323,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
               className="flex items-center justify-center gap-[7px] cursor-pointer hover:bg-[#eaeaea] transition-colors"
             >
-              <ArrowRightFromLine size={20} color={UI.text} strokeWidth={2} className="shrink-0" />
+              <ArrowRightFromLine size={13} color={UI.text} strokeWidth={2} className="shrink-0" />
               <span
                 style={{ fontSize: '15px', color: UI.text, fontWeight: 400 }}
                 className="leading-none"
@@ -380,7 +380,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="flex items-center justify-center gap-[7px] cursor-pointer hover:bg-[#eaeaea] transition-colors"
             title="import a session file as a new whiteboard"
           >
-            <Download size={20} color={UI.text} strokeWidth={2} className="shrink-0" />
+            <Download size={13} color={UI.text} strokeWidth={2} className="shrink-0" />
             <span
               style={{ fontSize: '15px', color: UI.text, fontWeight: 400 }}
               className="leading-none"
@@ -399,6 +399,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             { label: 'Cancel', onClick: () => setShowDeleteConfirm(false) },
             {
               label: 'Delete Whiteboard',
+              icon: <Trash2 size={18} color={UI.danger} strokeWidth={1.75} className="shrink-0" />,
               onClick: () => {
                 onDeleteBoard(activeBoardId);
                 setShowDeleteConfirm(false);
