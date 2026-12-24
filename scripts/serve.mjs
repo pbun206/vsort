@@ -61,7 +61,11 @@ async function proxyApi(req, res, upstreamBase) {
 
   let upstreamRes;
   try {
-    upstreamRes = await fetch(`${upstreamBase}${req.url.slice('/api'.length)}`, {
+    // req.url already includes the /api prefix (the client's fetch calls bake it
+    // into the path, not into the configured url), and upstreamBase is the bare
+    // sync.ron origin with no /api of its own -- so this is passed through verbatim,
+    // not stripped or re-added, to avoid ending up with /api/api or no /api at all.
+    upstreamRes = await fetch(`${upstreamBase}${req.url}`, {
       method: req.method,
       headers: {
         'content-type': req.headers['content-type'] || 'application/json',
@@ -86,10 +90,11 @@ async function proxyApi(req, res, upstreamBase) {
 const server = createServer(async (req, res) => {
   if (req.url === '/sync-config.json') {
     const config = await readSyncConfig();
-    // Report ourselves as the sync url, not the real upstream -- see proxyApi
-    // above for why requests need to stay same-origin.
+    // Report an empty (same-origin) url, not the real upstream -- see proxyApi above
+    // for why requests need to stay same-origin. The client's own fetch calls already
+    // add the /api prefix themselves, so this must NOT also include one.
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(config ? { url: '/api' } : null));
+    res.end(JSON.stringify(config ? { url: '' } : null));
     return;
   }
 
