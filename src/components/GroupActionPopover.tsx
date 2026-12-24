@@ -48,6 +48,7 @@ export const GroupActionPopover: React.FC<GroupActionPopoverProps> = ({
               key={key}
               type="button"
               onClick={() => onSelectColor(key)}
+              onMouseDown={(e) => e.preventDefault()}
               style={{ width: `${CIRCLE}px`, height: `${CIRCLE}px`, backgroundColor: def.swatchHex, border: '1px solid #bababa' }}
               className="rounded-full cursor-pointer hover:brightness-95 transition-colors"
               title={def.name}
@@ -58,6 +59,7 @@ export const GroupActionPopover: React.FC<GroupActionPopoverProps> = ({
         <button
           type="button"
           onClick={onAlign}
+          onMouseDown={(e) => e.preventDefault()}
           style={{ width: `${CIRCLE}px`, height: `${CIRCLE}px`, backgroundColor: '#fbfbfb', border: '1px solid #bababa' }}
           className="rounded-full flex items-center justify-center cursor-pointer hover:bg-[#eaeaea] transition-colors text-[#6a6a6a]"
           title="align selected cards into a grid"
@@ -67,6 +69,7 @@ export const GroupActionPopover: React.FC<GroupActionPopoverProps> = ({
         <button
           type="button"
           onClick={onSpace}
+          onMouseDown={(e) => e.preventDefault()}
           style={{ width: `${CIRCLE}px`, height: `${CIRCLE}px`, backgroundColor: '#fbfbfb', border: '1px solid #bababa' }}
           className="rounded-full flex items-center justify-center cursor-pointer hover:bg-[#eaeaea] transition-colors text-[#6a6a6a]"
           title="clear space around the selection by pushing other cards out"
@@ -77,6 +80,7 @@ export const GroupActionPopover: React.FC<GroupActionPopoverProps> = ({
         <button
           type="button"
           onClick={onDelete}
+          onMouseDown={(e) => e.preventDefault()}
           style={{ width: `${CIRCLE}px`, height: `${CIRCLE}px`, backgroundColor: '#fefafa', border: '1px solid #bababa' }}
           className="rounded-full flex items-center justify-center cursor-pointer hover:bg-[#eaeaea] transition-colors text-[#c06868]"
           title="delete selected cards"

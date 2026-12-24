@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { LegendCard, LegendKey, ColorThemeKey } from '../types'
 import { getColorDef, COLOR_KEYS } from '../constants'
 import { X } from './Icons'
@@ -99,24 +99,18 @@ export const LegendCardItem: React.FC<LegendCardItemProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSelected]);
 
+  // focusTick forces this effect to re-run even when the new focusIndex happens to
+  // equal the old one (e.g. add a key, delete it, add another -- the index lands back
+  // on the same number). Without it, React sees setFocusIndex called with an unchanged
+  // value, bails out of re-rendering, and .focus() never fires on the new input -- but
+  // focusIndex itself still "looks" updated, so that row renders with the
+  // actively-typed-row's wide underline even though real DOM focus never moved there.
+  // That's a focused-looking, unselectable textbox: visually highlighted, but
+  // keystrokes go to wherever focus actually still is.
+  const [focusTick, setFocusTick] = useState(0);
   useEffect(() => {
     if (focusIndex !== null) inputRefs.current[focusIndex]?.focus();
-  }, [focusIndex]);
-
-  // Sizes each label input to its actual rendered text width, not the HTML `size`
-  // attribute (character count * an average glyph width) that used to drive it --
-  // "size" is inherently approximate for a proportional font, and badly overestimates
-  // a label with lots of narrow letters (i/l/t), leaving a visible gap of empty
-  // underline before the X. Same collapse-then-measure technique as StickyNoteItem's
-  // height fix: scrollWidth never reads smaller than the element's current width, so
-  // it's reset to 0 first or a shrink (deleting characters) would never be reflected.
-  useLayoutEffect(() => {
-    for (const el of Object.values(inputRefs.current)) {
-      if (!el) continue;
-      el.style.width = '0px';
-      el.style.width = `${el.scrollWidth}px`;
-    }
-  }, [draftKeys]);
+  }, [focusIndex, focusTick]);
 
   const handleLabelChange = (index: number, newLabel: string) => {
     setDraftKeys((prev) => prev.map((k, i) => (i === index ? { ...k, label: newLabel } : k)));
@@ -138,6 +132,7 @@ export const LegendCardItem: React.FC<LegendCardItemProps> = ({
   const handleAddKey = (color: ColorThemeKey) => {
     setDraftKeys((prev) => [...prev, { color, label: '' }]);
     setFocusIndex(draftKeys.length);
+    setFocusTick((t) => t + 1);
   };
 
   const showFocusBorder = isSelected || isGroupSelected;
@@ -164,6 +159,12 @@ export const LegendCardItem: React.FC<LegendCardItemProps> = ({
       onPointerDown={(e) => onStartDrag(e, card.id)}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {/* Not a Figma layout -- user's own preference: Add Key sits beside the key list
+          (titlebar included) as a right-hand column instead of below everything as its
+          own full-width section. items-stretch so the divider spans the full card
+          height, not just the rows -- the titlebar has to be inside the left column
+          for that, not a sibling above this split. */}
+      <div className="flex items-stretch" style={{ gap: '10px' }}>
       <div className="flex flex-col" style={{ gap: '10px' }}>
         {/* Titlebar */}
         <div style={isSelected ? { padding: '10px', boxSizing: 'border-box' } : undefined}>
@@ -206,18 +207,17 @@ export const LegendCardItem: React.FC<LegendCardItemProps> = ({
                 {isSelected ? (
                   <>
                     {/* Figma: "text box" has a BOTTOM border only (an underline), not a
-                        bordered pill/box -- the actively-typed key gets a MINIMUM 90px
-                        width (not fixed: it still grows past that for a longer label,
-                        rather than clipping), a committed one just hugs its content.
-                        minWidth, not a width check on item.label being empty -- that
-                        snapped the underline from 90px straight down to one character's
-                        width the instant you typed, instead of it staying put/stretching. */}
+                        bordered pill/box -- and per the real reference, that underline
+                        spans the full remaining row width (dot to X), not just the
+                        label's own text length. flex-1 does that directly: no text
+                        measurement needed at all, which also sidesteps every
+                        measurement-API inconsistency (scrollWidth, canvas font
+                        fallbacks) a width tied to text length kept running into. */}
                     <div
-                      className="flex items-center shrink-0"
+                      className="flex items-center flex-1 min-w-0"
                       style={{
                         borderBottom: '1px solid #cfcfcf',
                         boxSizing: 'border-box',
-                        minWidth: focusIndex === index ? '90px' : undefined,
                       }}
                     >
                       <input
@@ -227,8 +227,12 @@ export const LegendCardItem: React.FC<LegendCardItemProps> = ({
                         onChange={(e) => handleLabelChange(index, e.target.value)}
                         onFocus={() => setFocusIndex(index)}
                         onPointerDown={(e) => e.stopPropagation()}
-                        placeholder="|"
-                        className="min-w-0 bg-transparent outline-none text-[15px] text-[#141414] font-normal"
+                        // Only shown while this row isn't the focused one -- a focused
+                        // empty input already has a real blinking caret, and stacking
+                        // this "|" placeholder on top of it just looked like a doubled,
+                        // static-and-blinking cursor at the same spot.
+                        placeholder={focusIndex === index ? '' : 'key value'}
+                        className="w-full min-w-0 bg-transparent outline-none text-[15px] text-[#141414] font-normal"
                       />
                     </div>
                     {/* A sibling of the underlined label box, not nested inside it, with
@@ -238,7 +242,14 @@ export const LegendCardItem: React.FC<LegendCardItemProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDeleteKey(index)}
-                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        // Without this, clicking X (a <button>) natively steals DOM
+                        // focus away from whichever label input was being typed into --
+                        // the row still looks focused/editable (nothing in our state
+                        // changed) but keystrokes go nowhere until you click back in.
+                        e.preventDefault();
+                      }}
                       className="ml-auto text-[#6a6a6a] hover:text-[#141414] cursor-pointer shrink-0"
                       title="remove"
                     >
@@ -254,38 +265,41 @@ export const LegendCardItem: React.FC<LegendCardItemProps> = ({
             );
           })}
         </div>
+      </div>
 
-        {/* Add key -- full width, flush to the card edge, top/bottom padding only */}
-        {isSelected && (
+        {/* Add key -- now a right-hand column beside the key list (titlebar included)
+            instead of below everything, with a left border taking the place of the
+            old top border. Dropped entirely (not just its swatches) once every color
+            is used -- there's nothing left to add until a key frees one up. */}
+        {isSelected && availableColors.length > 0 && (
           <div
-            className="flex flex-col items-center w-full"
-            style={{ padding: '10px 0', gap: '10px', borderTop: '1px solid #cfcfcf', boxSizing: 'border-box' }}
+            className="flex flex-col items-center justify-center shrink-0"
+            style={{ padding: '10px', gap: '10px', borderLeft: '1px solid #cfcfcf', boxSizing: 'border-box' }}
           >
             <span style={{ fontSize: '15px', color: '#316e9f', fontWeight: 400 }} className="leading-none">
               Add key
             </span>
-            {availableColors.length === 0 ? (
-              <span className="text-[12px] text-[#a6a6a6]">no colors left</span>
-            ) : (
-              [topRowColors, bottomRowColors].filter((row) => row.length > 0).map((row, rowIndex) => (
-                <div key={rowIndex} className="flex items-center justify-center" style={{ gap: '10px' }}>
-                  {row.map((key) => {
-                    const def = getColorDef(key);
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => handleAddKey(key)}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        style={{ width: '23px', height: '23px', backgroundColor: def.swatchHex, border: '1px solid #bababa' }}
-                        className="rounded-full cursor-pointer hover:brightness-95 transition-colors shrink-0"
-                        title={def.name}
-                      />
-                    );
-                  })}
-                </div>
-              ))
-            )}
+            {[topRowColors, bottomRowColors].filter((row) => row.length > 0).map((row, rowIndex) => (
+              <div key={rowIndex} className="flex items-center justify-center" style={{ gap: '10px' }}>
+                {row.map((key) => {
+                  const def = getColorDef(key);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => handleAddKey(key)}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                      }}
+                      style={{ width: '23px', height: '23px', backgroundColor: def.swatchHex, border: '1px solid #bababa' }}
+                      className="rounded-full cursor-pointer hover:brightness-95 transition-colors shrink-0"
+                      title={def.name}
+                    />
+                  );
+                })}
+              </div>
+            ))}
           </div>
         )}
       </div>

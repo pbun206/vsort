@@ -536,7 +536,11 @@ export const App: React.FC = () => {
           return merged;
         });
 
-        if (!hasAutoJumpedToRecentRef.current && activeBoardIdRef.current === launchBoardIdRef.current) {
+        if (
+          !hasAutoJumpedToRecentRef.current &&
+          activeBoardIdRef.current === launchBoardIdRef.current &&
+          merged.length > 0
+        ) {
           hasAutoJumpedToRecentRef.current = true;
           const mostRecent = merged.reduce((best, b) => (b.lastEditedAt > best.lastEditedAt ? b : best));
           if (mostRecent.id !== activeBoardIdRef.current) {

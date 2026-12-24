@@ -67,9 +67,12 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
         }
       }, 30);
     } else {
-      // Guarantee text is saved immediately on deselect
-      if (editTextRef.current !== committedTextRef.current) {
-        onUpdateTextRef.current(factoid.id, editTextRef.current);
+      // Guarantee text is saved immediately on deselect -- trimmed, so leaving a note
+      // doesn't leave leading/trailing blank lines or spaces baked into its content
+      // (e.g. from pasting, or hitting Enter then clicking away).
+      const trimmed = editTextRef.current.trim();
+      if (trimmed !== committedTextRef.current) {
+        onUpdateTextRef.current(factoid.id, trimmed);
       }
     }
   }, [isSelected, factoid.id]);
@@ -78,8 +81,9 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
   useEffect(() => {
     const id = factoid.id;
     return () => {
-      if (editTextRef.current !== committedTextRef.current) {
-        onUpdateTextRef.current(id, editTextRef.current);
+      const trimmed = editTextRef.current.trim();
+      if (trimmed !== committedTextRef.current) {
+        onUpdateTextRef.current(id, trimmed);
       }
     };
   }, [factoid.id]);
@@ -88,13 +92,16 @@ export const StickyNoteItem: React.FC<StickyNoteItemProps> = ({
     const val = e.target.value;
     setEditText(val);
     editTextRef.current = val;
-    // Persist immediately on input so state is never lost
+    // Persist immediately on input so state is never lost -- untrimmed here on
+    // purpose, so a trailing space/newline isn't yanked out from under you mid-type;
+    // trimming only happens when you actually leave the note (blur/deselect/unmount).
     onUpdateText(factoid.id, val);
   };
 
   const handleBlur = () => {
-    if (editTextRef.current !== factoid.text) {
-      onUpdateText(factoid.id, editTextRef.current);
+    const trimmed = editTextRef.current.trim();
+    if (trimmed !== factoid.text) {
+      onUpdateText(factoid.id, trimmed);
     }
   };
 

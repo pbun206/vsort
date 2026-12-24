@@ -134,6 +134,15 @@ export const Canvas: React.FC<CanvasProps> = ({
   // a note, which immediately deselected it again (handleCanvasClick has no idea a
   // note was just created there -- to it this just looks like a tap on empty canvas).
   const justCreatedNoteViaTapRef = useRef(false);
+  // Same pattern again -- selecting a card (on pointerdown, in handleStartDrag) can
+  // itself trigger layout changes (a Legend's padding/border change dramatically
+  // between view and edit state, much more than a sticky note's border-only change).
+  // The browser's click event fires after that reflow has already happened, so
+  // e.target at click time can land on whatever the card's edge moved away from --
+  // the canvas background revealed behind it -- instead of the card you just selected,
+  // making handleCanvasClick immediately deselect it. Legend's reflow is large enough
+  // for this to show up reliably; a sticky note's is usually too small to notice.
+  const justSelectedCardRef = useRef(false);
 
   // Pan state
   const [isPanning, setIsPanning] = useState(false);
@@ -393,6 +402,10 @@ export const Canvas: React.FC<CanvasProps> = ({
     if (e.button !== 0) return;
     if (justCreatedNoteViaTapRef.current) {
       justCreatedNoteViaTapRef.current = false;
+      return;
+    }
+    if (justSelectedCardRef.current) {
+      justSelectedCardRef.current = false;
       return;
     }
     if (isPinchingRef.current || Date.now() - lastPinchEndTimeRef.current < 350) {
@@ -863,6 +876,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     }
 
     // Bring clicked sticky note to top layer immediately
+    justSelectedCardRef.current = true;
     onSelectNote(id);
 
     setDragState({
@@ -993,6 +1007,7 @@ export const Canvas: React.FC<CanvasProps> = ({
             >
               <div className="relative w-full h-full pointer-events-none">
                 <ColorPickerPopover
+                  cardType={selectedNote.type}
                   currentColor={selectedNote.color}
                   onSelectColor={(color) =>
                     selectedNote.type === 'legend'

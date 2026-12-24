@@ -4,6 +4,12 @@ import { getColorDef, COLOR_KEYS } from '../constants'
 import { KeyRound, Trash2, Pencil } from './Icons'
 
 interface ColorPickerPopoverProps {
+  /** Which ring shows as "current": a sticky's color genuinely is its identity, but a
+   * drawing or legend's `color` field is just whatever it happened to carry over from
+   * before conversion -- ringing a swatch for those would claim a color they don't
+   * actually have. Ring the icon for their real type instead (pencil for drawing, key
+   * for legend); text still rings its actual color swatch. */
+  cardType: 'text' | 'drawing' | 'legend';
   currentColor: ColorThemeKey;
   onSelectColor: (color: ColorThemeKey) => void;
   onConvertToLegend: () => void;
@@ -20,6 +26,7 @@ const ROW_GAP = 15;
 // trash (row 3) -- all in one box, not a separate swatch card plus a detached icon
 // row below it. Matches the Figma "Pop-Up / Property 1=Default" component exactly.
 export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
+  cardType,
   currentColor,
   onSelectColor,
   onConvertToLegend,
@@ -45,12 +52,13 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
       >
         {COLOR_KEYS.map((key) => {
           const def = getColorDef(key);
-          const isSelected = key === currentColor;
+          const isSelected = cardType === 'text' && key === currentColor;
           return (
             <button
               key={key}
               type="button"
               onClick={() => onSelectColor(key)}
+              onMouseDown={(e) => e.preventDefault()}
               style={{
                 width: `${CIRCLE}px`,
                 height: `${CIRCLE}px`,
@@ -66,7 +74,13 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         <button
           type="button"
           onClick={onOpenDrawing}
-          style={{ width: `${CIRCLE}px`, height: `${CIRCLE}px`, backgroundColor: '#fbfbfb', border: '1px solid #bababa' }}
+          onMouseDown={(e) => e.preventDefault()}
+          style={{
+            width: `${CIRCLE}px`,
+            height: `${CIRCLE}px`,
+            backgroundColor: '#fbfbfb',
+            border: cardType === 'drawing' ? '3px solid #aad4f8' : '1px solid #bababa',
+          }}
           className="rounded-full flex items-center justify-center cursor-pointer hover:bg-[#eaeaea] transition-colors text-[#6a6a6a]"
           title="draw"
         >
@@ -75,7 +89,13 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         <button
           type="button"
           onClick={onConvertToLegend}
-          style={{ width: `${CIRCLE}px`, height: `${CIRCLE}px`, backgroundColor: '#fbfbfb', border: '1px solid #bababa' }}
+          onMouseDown={(e) => e.preventDefault()}
+          style={{
+            width: `${CIRCLE}px`,
+            height: `${CIRCLE}px`,
+            backgroundColor: '#fbfbfb',
+            border: cardType === 'legend' ? '3px solid #aad4f8' : '1px solid #bababa',
+          }}
           className="rounded-full flex items-center justify-center cursor-pointer hover:bg-[#eaeaea] transition-colors text-[#6a6a6a]"
           title="make this a legend key"
         >
@@ -85,6 +105,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         <button
           type="button"
           onClick={onDelete}
+          onMouseDown={(e) => e.preventDefault()}
           style={{ width: `${CIRCLE}px`, height: `${CIRCLE}px`, backgroundColor: '#fefafa', border: '1px solid #bababa' }}
           className="rounded-full flex items-center justify-center cursor-pointer hover:bg-[#eaeaea] transition-colors text-[#c06868]"
           title="delete"
