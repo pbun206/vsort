@@ -1,0 +1,28 @@
+services:
+  vsort:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vsort
+    ports:
+      - "${PORT:-8080}:80"
+    restart: unless-stopped
+    depends_on:
+      - vsort-sync
+
+  vsort-sync:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: vsort-sync
+    environment:
+      - VSORT_SYNC_TOKEN=${VSORT_SYNC_TOKEN:?set VSORT_SYNC_TOKEN to a long random secret before starting}
+    volumes:
+      - vsort-sync-data:/data
+    restart: unless-stopped
+    # Not published to the host: nginx proxies /api to this service internally.
+    expose:
+      - "4000"
+
+volumes:
+  vsort-sync-data:

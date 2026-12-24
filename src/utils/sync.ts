@@ -1,0 +1,123 @@
+import { Card, SessionData } from '../types'
+
+export interface SyncConfig {
+  url: string;
+  token: string;
+}
+
+/** Reads sync config from the local server, which reads it from a user-edited
+ * `~/.config/vsort/sync.ron` file -- there is no in-app UI to set this. Returns
+ * null on any failure, so the app just runs with sync disabled. */
+export async function loadSyncConfig(): Promise<SyncConfig | null> {
+  try {
+    const res = await fetch('/sync-config.json');
+    const config = await res.json();
+    if (config && typeof config.url === 'string' && typeof config.token === 'string') return config;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export interface RemoteBoardSummary {
+  id: string;
+  name: string;
+  lastEditedAt: number;
+}
+
+async function authedFetch(config: SyncConfig, path: string, init?: RequestInit): Promise<Response> {
+  const base = config.url.replace(/\/$/, '');
+  return fetch(`${base}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.headers || {}),
+      Authorization: `Bearer ${config.token}`,
+      'Content-Type': 'application/json',
+    },
+  });
+}
+
+export async function listRemoteBoards(config: SyncConfig): Promise<RemoteBoardSummary[] | null> {
+  try {
+    const res = await authedFetch(config, '/api/boards');
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export type PullResult =
+  | { status: 'ok'; name: string; session: SessionData; lastEditedAt: number }
+  | { status: 'not_found' }
+  | { status: 'error'; error: string };
+
+export async function pullBoard(config: SyncConfig, id: string): Promise<PullResult> {
+  try {
+    const res = await authedFetch(config, `/api/boards/${id}`);
+    if (res.status === 404) return { status: 'not_found' };
+    if (!res.ok) return { status: 'error', error: `HTTP ${res.status}` };
+    const data = await res.json();
+    return { status: 'ok', name: data.name, session: data.session, lastEditedAt: data.lastEditedAt };
+  } catch (err) {
+    return { status: 'error', error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export type PushResult = { status: 'ok' } | { status: 'error'; error: string };
+
+export async function pushBoard(
+  config: SyncConfig,
+  id: string,
+  name: string,
+  session: SessionData
+): Promise<PushResult> {
+  try {
+    const res = await authedFetch(config, `/api/boards/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name, session, lastEditedAt: session.savedAt }),
+    });
+    if (!res.ok) return { status: 'error', error: `HTTP ${res.status}` };
+    return { status: 'ok' };
+  } catch (err) {
+    return { status: 'error', error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
+ * Per-card merge, not whole-board last-write-wins: union by id, and where a card
+ * exists on both sides, keep whichever has the newer `updatedAt`. There is no
+ * deletion tracking (no tombstones) -- a card deleted on one device while another
+ * device still has it will come back on the next sync. That tradeoff is deliberate
+ * (see stashPreMergeSnapshot below for the safety net instead of solving deletion).
+ */
+export function mergeSessions(local: SessionData, remote: SessionData): SessionData {
+  const byId = new Map<string, Card>();
+  for (const card of remote.cards) byId.set(card.id, card);
+  for (const card of local.cards) {
+    const existing = byId.get(card.id);
+    if (!existing || card.updatedAt >= existing.updatedAt) {
+      byId.set(card.id, card);
+    }
+  }
+  return {
+    version: local.version,
+    cards: Array.from(byId.values()),
+    viewport: local.viewport,
+    savedAt: Date.now(),
+  };
+}
+
+const backupKey = (boardId: string) => `vsort_sync_backup_${boardId}`;
+
+/** Keeps the most recent pre-merge local snapshot per board, so a sync that drops
+ * something unexpected can still be recovered from by hand. Overwritten each sync --
+ * this is a safety net for "don't lose data silently," not a history. */
+export function stashPreMergeSnapshot(boardId: string, session: SessionData) {
+  try {
+    window.localStorage.setItem(backupKey(boardId), JSON.stringify(session));
+  } catch {
+    // Best-effort; failing to stash the safety net shouldn't block the sync itself.
+  }
+}
+

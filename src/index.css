@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    border-color: theme('colors.neutral.200');
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    background-color: theme('colors.neutral.50');
+    color: theme('colors.neutral.800');
+    font-weight: 400;
+  }
+
+  /* Prevent any text smaller than 14px */
+  html, body, button, input, textarea, select {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+}
+
+/* Custom scrollbars with flat styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: theme('colors.neutral.300');
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: theme('colors.neutral.400');
+}
