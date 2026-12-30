@@ -14,6 +14,7 @@ import {
   mergeSessions,
   markCardsDeleted,
   stashPreMergeSnapshot,
+  deleteBoardRemote,
 } from './utils/sync'
 import { ActionToastState } from './components/ActionToast'
 import { SaveState, Notice } from './components/StatusBar'
@@ -68,8 +69,90 @@ export const App: React.FC = () => {
   const syncConfigRef = useRef(syncConfig);
   syncConfigRef.current = syncConfig;
 
+  // Resolved exactly once. Both the initial boot and any later switchToBoard call
+  // await this same promise, so they get a consistent, authoritative answer to "is
+  // sync on" -- instead of racing the loadSyncConfig() fetch below, which only
+  // updates `syncConfig` state once it resolves and could otherwise be read as
+  // still-null by a switch that happens before that state update lands.
+  const syncConfigPromiseRef = useRef<Promise<SyncConfig | null> | null>(null);
+  if (syncConfigPromiseRef.current === null) {
+    syncConfigPromiseRef.current = loadSyncConfig();
+  }
+
   useEffect(() => {
-    loadSyncConfig().then(setSyncConfig);
+    syncConfigPromiseRef.current!.then(setSyncConfig);
+  }, []);
+
+  // True while a board with nothing stored locally yet is waiting on a sync pull to
+  // find out whether it's really new or one that was created elsewhere and just
+  // hasn't synced to this device before. Nothing renders (not even the sidebar)
+  // during this window -- showing the untitled/empty state at all is what let a
+  // real, not-yet-arrived board look safe to delete.
+  const [isBoardLoading, setIsBoardLoading] = useState(boot.result.status === 'empty');
+
+  // Loads `id`'s session for display, same empty-vs-pull logic the boot effect and
+  // switchToBoard both need. A pull failure still falls back to an empty board, but
+  // returns a notice so that's visibly a fallback, not a confirmed-empty board.
+  const resolveBoardSession = useCallback(async (
+    id: string
+  ): Promise<{ session: SessionData; saveState: SaveState; notice: Notice | null }> => {
+    let loaded = loadSession(boardStorageKey(id));
+
+    if (loaded.status === 'empty') {
+      const config = await syncConfigPromiseRef.current;
+      if (config) {
+        const remote = await pullBoard(config, id);
+        if (remote.status === 'ok') {
+          saveSession(remote.session, boardStorageKey(id));
+          loaded = loadSession(boardStorageKey(id));
+        } else if (remote.status === 'error') {
+          return {
+            session: defaultSession(),
+            saveState: { kind: 'idle' },
+            notice: {
+              tone: 'error',
+              text: `Could not reach the sync server (${remote.error}). Showing this board as empty for now.`,
+            },
+          };
+        }
+        // 'not_found' means this is genuinely a new board -- nothing to alert about.
+      }
+    }
+
+    const session = loaded.status === 'ok' ? loaded.data : defaultSession();
+    const saveState: SaveState =
+      loaded.status === 'corrupt'
+        ? { kind: 'paused', reason: loaded.reason, raw: loaded.raw }
+        : loaded.status === 'unavailable'
+        ? { kind: 'paused', reason: loaded.reason, raw: null }
+        : { kind: 'idle' };
+    const notice: Notice | null =
+      loaded.status === 'ok' && loaded.repairs.length > 0
+        ? { tone: 'info', text: `Restored with fixes. ${loaded.repairs.join(' ')}` }
+        : null;
+
+    return { session, saveState, notice };
+  }, []);
+
+  // Resolves the boot board the same way, if it wasn't already available locally --
+  // boot.session only used defaultSession() as a placeholder in that case, and
+  // isBoardLoading (seeded true above) is what keeps that placeholder off-screen
+  // until this settles.
+  useEffect(() => {
+    if (boot.result.status !== 'empty') return;
+    let cancelled = false;
+    resolveBoardSession(boot.registry.activeId).then(({ session, saveState, notice }) => {
+      if (cancelled) return;
+      setCards(session.cards);
+      setViewport(session.viewport);
+      setSaveState(saveState);
+      setNotice(notice);
+      setIsBoardLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -337,25 +420,33 @@ export const App: React.FC = () => {
   // being left gets its pending edits saved first — true for an ordinary switch,
   // false when the board being left is being deleted out from under us.
   const switchToBoard = useCallback(async (id: string, flush: boolean = true) => {
-    if (flush) {
+    // An empty, never-renamed board left behind is clutter nobody meant to keep --
+    // switching away from one quietly deletes it instead of letting these pile up.
+    // A board still mid-edit, or one that's already been given a real name, is left
+    // alone. `leavingBoard` comes back undefined (skipping this) both when switching
+    // to the already-active board and when handleDeleteBoard already removed it from
+    // the registry before calling switchToBoard itself.
+    const leavingId = activeBoardIdRef.current;
+    const leavingBoard = leavingId !== id ? boardsRef.current.find((b) => b.id === leavingId) : undefined;
+    if (leavingBoard && leavingBoard.name === 'Untitled' && cardsRef.current.length === 0) {
+      discardPendingSave();
+      setBoards((prev) => deleteBoard(prev, leavingId));
+      if (syncConfigRef.current) void deleteBoardRemote(syncConfigRef.current, leavingId);
+    } else if (flush) {
       commit();
     } else {
       discardPendingSave();
     }
 
-    let loaded = loadSession(boardStorageKey(id));
+    // A board with nothing stored locally yet -- it may be one discovered from the
+    // sync server (created on another device) that's never been opened here before --
+    // shows nothing (see isBoardLoading) until resolveBoardSession finds out whether
+    // that's really true or just not synced here yet. A board that already has local
+    // content skips the gate entirely and switches instantly, same as before.
+    const hasLocalContent = loadSession(boardStorageKey(id)).status !== 'empty';
+    if (!hasLocalContent) setIsBoardLoading(true);
 
-    // Nothing stored locally yet for this board -- it may be one discovered from the
-    // sync server (created on another device) that's never been opened here before.
-    if (loaded.status === 'empty' && syncConfigRef.current) {
-      const remote = await pullBoard(syncConfigRef.current, id);
-      if (remote.status === 'ok') {
-        saveSession(remote.session, boardStorageKey(id));
-        loaded = loadSession(boardStorageKey(id));
-      }
-    }
-
-    const session = loaded.status === 'ok' ? loaded.data : defaultSession();
+    const { session, saveState, notice } = await resolveBoardSession(id);
 
     setCards(session.cards);
     setViewport(session.viewport);
@@ -363,21 +454,10 @@ export const App: React.FC = () => {
     setMultiSelectedIds(new Set());
     setActiveBoardId(id);
     persistActiveBoardId(id);
-
-    if (loaded.status === 'corrupt') {
-      setSaveState({ kind: 'paused', reason: loaded.reason, raw: loaded.raw });
-    } else if (loaded.status === 'unavailable') {
-      setSaveState({ kind: 'paused', reason: loaded.reason, raw: null });
-    } else {
-      setSaveState({ kind: 'idle' });
-    }
-
-    setNotice(
-      loaded.status === 'ok' && loaded.repairs.length > 0
-        ? { tone: 'info', text: `Restored with fixes. ${loaded.repairs.join(' ')}` }
-        : null
-    );
-  }, [commit, discardPendingSave]);
+    setSaveState(saveState);
+    setNotice(notice);
+    setIsBoardLoading(false);
+  }, [commit, discardPendingSave, resolveBoardSession]);
 
   const handleCreateBoard = useCallback(() => {
     // Computed from `prev`, not boardsRef.current -- a board-list write that lands
@@ -418,10 +498,11 @@ export const App: React.FC = () => {
     switchToBoard(createdId);
   }, [commit, switchToBoard]);
 
-  // Removes a board from this device only (never undoable, never propagated through
-  // sync — see the plan notes on delete semantics). If the active board is the one
-  // being removed, falls back to another board, creating a fresh one if that was the
-  // last board left.
+  // Removes a board from this device, and marks it dead server-side (best-effort --
+  // see deleteBoardRemote) so a client with no local memory of this delete doesn't
+  // just see it as new again. Never undoable. If the active board is the one being
+  // removed, falls back to another board, creating a fresh one if that was the last
+  // board left.
   const handleDeleteBoard = useCallback((id: string) => {
     // Computed from `prev`, not boardsRef.current -- a sync's remote-list merge can
     // land around the same moment (the periodic/focus polling makes this common
@@ -433,6 +514,7 @@ export const App: React.FC = () => {
       next = deleteBoard(prev, id);
       return next;
     });
+    if (syncConfigRef.current) void deleteBoardRemote(syncConfigRef.current, id);
 
     if (id !== activeBoardIdRef.current) return;
 
@@ -1109,6 +1191,16 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedId, handleDeleteCard, multiSelectedIds, handleDeleteSelection]);
+
+  // Nothing else renders during this window -- no sidebar, so there's no Delete
+  // Whiteboard button to even click on the board this is resolving for.
+  if (isBoardLoading) {
+    return (
+      <div className="flex w-screen h-screen items-center justify-center bg-[#fbfbfb] text-[#151515] font-sans antialiased">
+        <span style={{ fontSize: '15px' }}>Loading board…</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex w-screen h-screen overflow-hidden bg-[#fbfbfb] text-[#151515] font-sans antialiased">

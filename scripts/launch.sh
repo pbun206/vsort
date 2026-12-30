@@ -17,4 +17,13 @@ if ! curl -s -o /dev/null "http://127.0.0.1:$PORT/"; then
 fi
 
 mkdir -p "$PROFILE_DIR"
+
+# LibreWolf's shipped defaults (librewolf.cfg) sanitize cookies/site storage on
+# every shutdown unless a profile opts out -- which was silently wiping this
+# profile's localStorage (the board registry + delete tombstones) on every
+# close, making every deleted whiteboard look brand-new again on next launch.
+if [ ! -f "$PROFILE_DIR/user.js" ]; then
+  echo 'user_pref("privacy.clearOnShutdown_v2.cookiesAndStorage", false);' > "$PROFILE_DIR/user.js"
+fi
+
 exec librewolf --no-remote --profile "$PROFILE_DIR" --kiosk "http://127.0.0.1:$PORT/"

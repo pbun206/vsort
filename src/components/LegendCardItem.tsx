@@ -88,16 +88,33 @@ export const LegendCardItem: React.FC<LegendCardItemProps> = ({
   const draftKeysRef = useRef(draftKeys);
   draftKeysRef.current = draftKeys;
 
+  const onUpdateKeysRef = useRef(onUpdateKeys);
+  onUpdateKeysRef.current = onUpdateKeys;
+
+  const commitDraft = (id: string) => {
+    onUpdateKeysRef.current(id, draftKeysRef.current.filter((k) => k.label.trim() !== ''));
+  };
+
   // Load the draft when focus begins, commit it when focus ends -- the exact same
   // boundary StickyNoteItem uses for its own text.
   useEffect(() => {
     if (isSelected) {
       setDraftKeys(card.keys);
     } else {
-      onUpdateKeys(card.id, draftKeysRef.current.filter((k) => k.label.trim() !== ''));
+      commitDraft(card.id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSelected]);
+
+  // Guarantee the draft is saved on unmount too -- the effect above only commits on
+  // the isSelected true->false transition, which never runs if this card disappears
+  // while still selected (e.g. switching boards mid-edit). Without this, whatever was
+  // typed since the last commit is silently dropped.
+  useEffect(() => {
+    const id = card.id;
+    return () => commitDraft(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card.id]);
 
   // focusTick forces this effect to re-run even when the new focusIndex happens to
   // equal the old one (e.g. add a key, delete it, add another -- the index lands back

@@ -53,6 +53,20 @@ export async function listRemoteBoards(config: SyncConfig): Promise<RemoteBoardS
   }
 }
 
+/** Tells the server this board is dead, so a client with no local memory of
+ * the delete (a fresh device, or one whose own storage got wiped) doesn't see
+ * it as new again -- see the server's own `deletedAt` handling. Best-effort:
+ * the local tombstone (markBoardDeleted-equivalent, in utils/boards.ts) is
+ * what keeps this working offline or against an older server that doesn't
+ * have this route yet. */
+export async function deleteBoardRemote(config: SyncConfig, id: string): Promise<void> {
+  try {
+    await syncFetch(config, `/api/boards/${id}`, { method: 'DELETE' });
+  } catch {
+    // Best-effort; the local tombstone is the fallback.
+  }
+}
+
 export type PullResult =
   | { status: 'ok'; name: string; session: SessionData; lastEditedAt: number }
   | { status: 'not_found' }

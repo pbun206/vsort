@@ -48,8 +48,17 @@ app.get('/healthz', (_req, res) => res.status(200).send('ok'));
 // No auth here -- this service is only ever reached through a reverse proxy
 // (e.g. Caddy) that's expected to handle authentication before requests get this far.
 
+// A board stays hidden once deleted unless something genuinely newer than the
+// delete has been pushed for it since -- same "stays dead unless edited
+// afterward" rule the client already applies to its own local tombstones
+// (see mergeRemoteBoardSummaries in src/utils/boards.ts), just enforced here
+// too so a client with no local memory of the delete (a fresh device, or one
+// whose storage got wiped) doesn't just see it as new again.
 app.get('/api/boards', (_req, res) => {
-  res.json(readRegistry());
+  const visible = readRegistry().filter(
+    (b) => b.deletedAt === undefined || b.lastEditedAt > b.deletedAt
+  );
+  res.json(visible);
 });
 
 app.get('/api/boards/:id', (req, res) => {
@@ -94,6 +103,21 @@ app.put('/api/boards/:id', (req, res) => {
   else registry[index] = entry;
   writeRegistry(registry);
 
+  res.json({ ok: true });
+});
+
+// Marks a board dead in the registry rather than erasing it -- the file and
+// registry entry stay put so the `lastEditedAt` comparison above still has
+// something real to compare a future revival-worthy edit against.
+app.delete('/api/boards/:id', (req, res) => {
+  const id = req.params.id;
+  const registry = readRegistry();
+  const index = registry.findIndex((b) => b.id === id);
+  if (index === -1) {
+    return res.status(404).json({ error: 'not found' });
+  }
+  registry[index] = { ...registry[index], deletedAt: Date.now() };
+  writeRegistry(registry);
   res.json({ ok: true });
 });
 
